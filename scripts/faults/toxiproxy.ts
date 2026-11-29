@@ -39,7 +39,7 @@ export function createToxiproxy(
   { baseUrl = 'http://127.0.0.1:8474', fetch: fetchImpl = globalThis.fetch }: ToxiproxyOptions = {},
 ): Toxiproxy {
   const base = new URL(baseUrl);
-  if (base.protocol !== 'http:' && base.protocol !== 'https:') throw new Error(`Toxiproxy base URL must be http(s), got ${base.protocol}`);
+  if (!['http:', 'https:'].includes(base.protocol) || base.search || base.hash) throw new Error('Toxiproxy base URL must be http(s), with no query or fragment');
   const root = base.href.replace(/\/$/, ''); // a trailing slash would make '//reset', which Toxiproxy redirects
   const enc = encodeURIComponent;
 

@@ -12,6 +12,7 @@ afterEach(() => vi.unstubAllEnvs());
 async function target(vars: { AWS_ENDPOINT_URL_DYNAMODB?: string; AWS_ENDPOINT_URL?: string }, configFile = '/nonexistent'): Promise<string> {
   vi.stubEnv('AWS_CONFIG_FILE', configFile); // keeps a developer's ~/.aws/config and profile out of the test
   vi.stubEnv('AWS_PROFILE', undefined);
+  vi.stubEnv('AWS_IGNORE_CONFIGURED_ENDPOINT_URLS', undefined);
   vi.stubEnv('AWS_REGION', 'us-east-1');
   vi.stubEnv('AWS_ACCESS_KEY_ID', 'test');
   vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test');

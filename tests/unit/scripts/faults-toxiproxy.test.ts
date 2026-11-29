@@ -71,7 +71,7 @@ it('toxiproxy client sends the expected requests', async () => {
   await createToxiproxy({ baseUrl: 'https://proxy.test:9999/', fetch: custom.fn }).reset();
   expect(custom.calls[0]?.[1]).toBe('https://proxy.test:9999/reset');
   expect(() => createToxiproxy({ baseUrl: 'data:text/plain,x', fetch: custom.fn })).toThrow(/http\(s\)/);
-  expect(() => createToxiproxy({ baseUrl: 'file:///tmp', fetch: custom.fn })).toThrow(/http\(s\)/);
+  expect(() => createToxiproxy({ baseUrl: 'http://proxy.test/?tenant=dev', fetch: custom.fn })).toThrow(/http\(s\)/);
 
   // No options at all: default base URL and globalThis.fetch.
   const stub = fakeFetch(() => fakeResponse(204));
