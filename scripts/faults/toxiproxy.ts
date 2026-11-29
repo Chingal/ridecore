@@ -40,7 +40,7 @@ export function createToxiproxy(
 ): Toxiproxy {
   const base = new URL(baseUrl);
   if (!['http:', 'https:'].includes(base.protocol) || base.search || base.hash) throw new Error('Toxiproxy base URL must be http(s), with no query or fragment');
-  const root = base.href.replace(/\/$/, ''); // a trailing slash would make '//reset', which Toxiproxy redirects
+  const root = (base.origin + base.pathname).replace(/\/$/, ''); // a trailing slash would make '//reset', which Toxiproxy redirects
   const enc = encodeURIComponent;
 
   async function request(method: string, path: string, body?: unknown): Promise<Response> {
