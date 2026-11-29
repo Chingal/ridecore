@@ -39,8 +39,8 @@ after it, at the same instant, is still delivered.
 **`car.left` stays keyed on the image's `tripId`.** It goes to the watchers once per trip, keyed on the
 image's `tripId`; several images of one trip send it once, an image of another trip sends it again, and an
 `ON_TRIP` image without `tripId` falls back to the short per-driver window, as the no-reservation case
-did before. The per-trip marker lasts 30 days, longer than any trip, so
-`car.left` goes out once for the whole trip.
+did before. The per-trip marker lasts 30 days, so `car.left` goes out
+once for the whole trip; the lifecycle sets no maximum, so a trip left open past 30 days would send it once more.
 
 ## Consequences
 

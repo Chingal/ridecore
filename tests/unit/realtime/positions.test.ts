@@ -302,6 +302,7 @@ describe('positions handler', () => {
       await h(stream(record(c.item)));
       // ...then a valid image of the same driver, at the same instant, is still delivered.
       await h(stream(record(onTripItem())));
+      await h(stream(record(onTripItem()))); // a second valid image in the same window is throttled
       expect(driverPositions(), c.name).toHaveLength(1);
       expect(driverPositions()[0]?.[1], c.name).toMatchObject({ type: 'driver_position', tripId: 't1', position: TRIP_POS });
     }
