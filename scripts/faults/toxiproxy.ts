@@ -38,51 +38,64 @@ interface ProxyState {
 export function createToxiproxy(
   { baseUrl = 'http://127.0.0.1:8474', fetch: fetchImpl = globalThis.fetch }: ToxiproxyOptions = {},
 ): Toxiproxy {
+  const base = new URL(baseUrl);
+  if (base.protocol !== 'http:' && base.protocol !== 'https:') throw new Error(`Toxiproxy base URL must be http(s), got ${base.protocol}`);
+  const enc = encodeURIComponent;
+
   async function request(method: string, path: string, body?: unknown): Promise<Response> {
     try {
       return await fetchImpl(`${baseUrl}${path}`, {
         method,
-        redirect: 'error',
+        // A redirect is never followed: it comes back as a non-2xx answer and is reported with its status.
+        redirect: 'manual',
         ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
       });
     } catch (cause) {
-      throw new Error(`${method} ${path} failed: ${(cause as Error).message}`, { cause });
+      throw new Error(`${method} ${path} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     }
   }
 
   // Every change Toxiproxy accepts answers 2xx; anything else carries the method, path and status.
-  async function accepted(method: string, path: string, body?: unknown): Promise<Response> {
-    const res = await request(method, path, body);
+  async function accepted(method: string, path: string, body?: unknown, res?: Response): Promise<Response> {
+    res ??= await request(method, path, body);
     if (!res.ok) throw new Error(`${method} ${path} -> ${res.status}`);
     return res;
   }
 
+  // Resolves true when the proxy exists with this upstream, false when absent, throws on another upstream.
+  async function existing(name: string, upstream: string): Promise<boolean> {
+    const path = `/proxies/${enc(name)}`;
+    const res = await request('GET', path);
+    if (res.status === 404) return false;
+    // A listener bound to 0.0.0.0 may be reported back as [::], so only the upstream is compared.
+    const proxy = (await (await accepted('GET', path, undefined, res)).json()) as ProxyState;
+    if (proxy.upstream !== upstream) {
+      throw new Error(`proxy "${name}" already exists with upstream "${proxy.upstream}", not "${upstream}"`);
+    }
+    return true;
+  }
+
   return {
     async ensureProxy(name: string, listen: string, upstream: string): Promise<void> {
-      const res = await request('GET', `/proxies/${name}`);
-      if (res.ok) {
-        // A listener bound to 0.0.0.0 may be reported back as [::], so only the upstream is compared.
-        const existing = (await res.json()) as ProxyState;
-        if (existing.upstream !== upstream) {
-          throw new Error(`proxy "${name}" already exists with upstream "${existing.upstream}", not "${upstream}"`);
-        }
-        return;
-      }
-      if (res.status !== 404) throw new Error(`GET /proxies/${name} -> ${res.status}`);
-      await accepted('POST', '/proxies', { name, listen, upstream, enabled: true });
+      if (await existing(name, upstream)) return;
+      const res = await request('POST', '/proxies', { name, listen, upstream, enabled: true });
+      // 409: another caller created it between the GET and the POST; accept it only with the same upstream.
+      if (res.status === 409 && (await existing(name, upstream))) return;
+      await accepted('POST', '/proxies', undefined, res);
     },
 
     async addToxic(proxy: string, toxic: Toxic): Promise<void> {
-      const res = await request('POST', `/proxies/${proxy}/toxics`, toxic);
+      const path = `/proxies/${enc(proxy)}/toxics`;
+      const res = await request('POST', path, toxic);
       if (res.status === 409) throw new Error(`toxic "${toxic.name}" is already active on proxy "${proxy}"`);
-      if (!res.ok) throw new Error(`POST /proxies/${proxy}/toxics -> ${res.status}`);
+      await accepted('POST', path, undefined, res);
     },
 
     async removeToxics(proxy: string): Promise<void> {
-      const res = await accepted('GET', `/proxies/${proxy}/toxics`);
+      const res = await accepted('GET', `/proxies/${enc(proxy)}/toxics`);
       const toxics = (await res.json()) as Toxic[];
       for (const toxic of toxics) {
-        await accepted('DELETE', `/proxies/${proxy}/toxics/${toxic.name}`);
+        await accepted('DELETE', `/proxies/${enc(proxy)}/toxics/${enc(toxic.name)}`);
       }
     },
 
