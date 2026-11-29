@@ -326,12 +326,16 @@ describe('positions handler', () => {
     now = T0;
     await h(stream(record(driverItem('ON_TRIP', { tripId: 't1' })))); // accept image: tripId, no tripPosition
     expect(leftToW1()).toBe(1);
-    now = new Date(T0.getTime() + 3500);
-    await h(stream(record(onTripItem({ tripId: 't1' }), now))); // first position image of the same trip
-    expect(leftToW1()).toBe(1); // still one — not keyed on `tripPosition`, so the accept image shares the slot
-    now = new Date(T0.getTime() + 7000);
-    await h(stream(record(onTripItem({ tripId: 't2' }), now)));
+    now = new Date(T0.getTime() + 200);
+    await h(stream(record(onTripItem({ tripId: 't2' }), now))); // another trip inside the 3 s window: no per-driver gate
     expect(leftToW1()).toBe(2);
+    // Later images of t1 (not keyed on `tripPosition`, so they share the accept image's slot), even hours
+    // or days apart, never send it again: the marker outlives the trip.
+    for (const ms of [3500, 3 * 60 * 60 * 1000 + 1, 7 * 24 * 60 * 60 * 1000]) {
+      now = new Date(T0.getTime() + ms);
+      await h(stream(record(onTripItem({ tripId: 't1' }), now)));
+      expect(leftToW1()).toBe(2);
+    }
 
     // car.left is keyed only on the image's `tripId`, decided before the eligibility checks that gate
     // `driver_position`: an image naming a COMPLETED trip, a trip `trips.get` does not find, or a trip of
@@ -368,7 +372,7 @@ describe('positions handler', () => {
     await h2(stream(record(driverItem('ON_TRIP'), now)));
     expect(leftTo('d1')).toBe(1); // still inside d1's window — a shorter (e.g. 1,000 ms) fallback would have fired
     now = new Date(T0.getTime() + POSITION_THROTTLE_MS);
-    await h2(stream(record(driverItem('ON_TRIP'), now)));
+    await h2(stream(record(driverItem('ON_TRIP', { tripPosition: TRIP_POS }), now))); // a tripPosition alone falls back too
     expect(leftTo('d1')).toBe(2);
   });
 
@@ -397,7 +401,7 @@ describe('positions handler', () => {
     const decision = section('Decision');
     expect(decision).toContain('names its trip');
     expect(decision).toContain('trusts only `tripId` and `tripPosition`');
-    expect(decision).toContain('before the throttle slot');
+    expect(decision).toMatch(/\bchecks run before the (reader takes the `position` )?throttle slot\b/);
 
     // Still open keeps the two follow-ups the issue names (not just a bare `#15`), both tracked in #15.
     const open = section('Still open');

@@ -15,8 +15,8 @@ import { createApiGatewayPusher, type Pusher, sendToActor, sendToConnections, ws
 /** At most one position push per driver in this window (ADR 0005). */
 export const POSITION_THROTTLE_MS = 3000;
 
-/** One `car.left` per trip: longer than any trip (a socket lives 2 h; the marker's TTL adds 1 h more). */
-export const TRIP_LEFT_WINDOW_MS = 3 * 60 * 60 * 1000;
+/** One `car.left` per trip id: no trip lasts 30 days, so the marker never reopens while the trip is in flight. */
+export const TRIP_LEFT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Stream records older than this are skipped: a late position is stale, and the driver may be on another trip by now. */
 export const POSITION_MAX_AGE_MS = 30_000;
