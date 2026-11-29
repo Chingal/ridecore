@@ -15,7 +15,7 @@ import { createApiGatewayPusher, type Pusher, sendToActor, sendToConnections, ws
 /** At most one position push per driver in this window (ADR 0005). */
 export const POSITION_THROTTLE_MS = 3000;
 
-/** One `car.left` per trip id: no trip lasts 30 days, so the marker never reopens while the trip is in flight. */
+/** One `car.left` per trip id: the marker lasts 30 days, far longer than any expected trip (ADR 0009). */
 export const TRIP_LEFT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Stream records older than this are skipped: a late position is stale, and the driver may be on another trip by now. */
@@ -95,7 +95,7 @@ export function createPositionsHandler(deps: PositionsDeps): (event: DynamoDBStr
     if (driver.position === undefined || driver.cell === undefined) return;
     // On a trip: `car.left` once per trip (keyed by the image's `tripId`), never again while the car
     // moves, so watchers along the route learn nothing about where an on-trip driver goes.
-    // (ON_TRIP without a `tripId` is a race with the accept/finish transaction: fall back to the
+    // (ON_TRIP without a `tripId` is a row written before #40 set it on accept: fall back to the
     // short window.)
     const leftOnce =
       driver.availability !== 'ON_TRIP'
