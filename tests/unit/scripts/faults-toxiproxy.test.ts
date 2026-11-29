@@ -60,14 +60,15 @@ it('toxiproxy client sends the expected requests', async () => {
     ['POST', `${base}/reset`],
   ]);
 
-  const named = fakeFetch(() => fakeResponse(404));
+  const named = fakeFetch((method, path) => (method === 'GET' && path.endsWith('/toxics') ? fakeResponse(200, [{ name: 't' }]) : fakeResponse(404)));
   await expect(createToxiproxy({ fetch: named.fn }).ensureProxy('db#1', '0.0.0.0:1', 'up:1')).rejects.toThrow();
   await expect(createToxiproxy({ fetch: named.fn }).addToxic('db#1', { name: 'x', type: 'latency' })).rejects.toThrow();
-  expect(named.calls.map((c) => c[1])).toEqual([`${base}/proxies/db%231`, `${base}/proxies`, `${base}/proxies/db%231/toxics`]);
+  await expect(createToxiproxy({ fetch: named.fn }).removeToxics('db#1')).rejects.toThrow(/DELETE \/proxies\/db%231\/toxics\/t -> 404/);
+  expect(named.calls.map((c) => c[1].slice(base.length))).toEqual(['/proxies/db%231', '/proxies', '/proxies/db%231/toxics', '/proxies/db%231/toxics', '/proxies/db%231/toxics/t']);
 
-  // Custom base URL goes through verbatim; only http(s) base URLs are accepted.
+  // Custom base URL is used (a trailing slash does not double); only http(s) base URLs are accepted.
   const custom = fakeFetch(() => fakeResponse(204));
-  await createToxiproxy({ baseUrl: 'https://proxy.test:9999', fetch: custom.fn }).reset();
+  await createToxiproxy({ baseUrl: 'https://proxy.test:9999/', fetch: custom.fn }).reset();
   expect(custom.calls[0]?.[1]).toBe('https://proxy.test:9999/reset');
   expect(() => createToxiproxy({ baseUrl: 'data:text/plain,x', fetch: custom.fn })).toThrow(/http\(s\)/);
   expect(() => createToxiproxy({ baseUrl: 'file:///tmp', fetch: custom.fn })).toThrow(/http\(s\)/);
@@ -101,16 +102,18 @@ it('toxiproxy client handles conflicts and errors', async () => {
   await expect(conflictClient.ensureProxy('dynamodb', '0.0.0.0:4568', 'floci:4566')).rejects.toThrow(/other:9999.*floci:4566|floci:4566.*other:9999/);
   expect(conflict.calls).toHaveLength(1); // only the GET, no create
 
-  // A 409 on create means another caller won the race: accepted with the same upstream, a conflict otherwise.
-  const race = (upstream: string) => {
+  // A 409 on create means another caller won the race: accepted with the same upstream, a conflict otherwise,
+  // and the 409 itself is reported if the proxy is gone again.
+  const race = (upstream?: string) => {
     let gets = 0;
     return fakeFetch((method) => {
       if (method === 'POST') return fakeResponse(409);
-      return gets++ === 0 ? fakeResponse(404) : fakeResponse(200, { name: 'dynamodb', listen: '[::]:4568', upstream });
+      return gets++ === 0 || !upstream ? fakeResponse(404) : fakeResponse(200, { name: 'dynamodb', listen: '[::]:4568', upstream });
     });
   };
   await expect(createToxiproxy({ fetch: race('floci:4566').fn }).ensureProxy('dynamodb', '0.0.0.0:4568', 'floci:4566')).resolves.toBeUndefined();
   await expect(createToxiproxy({ fetch: race('other:9999').fn }).ensureProxy('dynamodb', '0.0.0.0:4568', 'floci:4566')).rejects.toThrow(/other:9999/);
+  await expect(createToxiproxy({ fetch: race().fn }).ensureProxy('dynamodb', '0.0.0.0:4568', 'floci:4566')).rejects.toThrow(/POST \/proxies -> 409/);
 
   // A duplicate toxic (409) throws a message saying it is already active.
   const dup = fakeFetch((method, path) => (method === 'POST' && path === '/proxies/dynamodb/toxics' ? fakeResponse(409) : fakeResponse(500)));

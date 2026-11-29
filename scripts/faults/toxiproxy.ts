@@ -40,11 +40,12 @@ export function createToxiproxy(
 ): Toxiproxy {
   const base = new URL(baseUrl);
   if (base.protocol !== 'http:' && base.protocol !== 'https:') throw new Error(`Toxiproxy base URL must be http(s), got ${base.protocol}`);
+  const root = base.href.replace(/\/$/, ''); // a trailing slash would make '//reset', which Toxiproxy redirects
   const enc = encodeURIComponent;
 
   async function request(method: string, path: string, body?: unknown): Promise<Response> {
     try {
-      return await fetchImpl(`${baseUrl}${path}`, {
+      return await fetchImpl(`${root}${path}`, {
         method,
         // A redirect is never followed: it comes back as a non-2xx answer and is reported with its status.
         redirect: 'manual',
