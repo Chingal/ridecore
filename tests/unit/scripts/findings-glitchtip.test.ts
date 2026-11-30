@@ -4,6 +4,7 @@ import { readGlitchtip } from '../../../scripts/findings/glitchtip.ts';
 const TOKEN = 'glitch-secret-token-123';
 const BASE = 'http://127.0.0.1:8000';
 const H = (c: string) => c.repeat(32); // a 32-char hash id
+const JWT = ['eyJ' + 'hbGciOiJub25lIn0', 'eyJzdWIiOiJ4In0', 'c2ln'].join('.'); // built at run time, so scanners see no token
 
 type Route = { status?: number; body?: unknown; raw?: string; link?: string } | 'reject';
 /** One shared fetch stub: a map from URL to its reply (or `'reject'`), recording every call. */
@@ -154,7 +155,7 @@ it('builds public findings', async () => {
     [hashesUrl('42')]: { body: [{ id: H('a'), latestEvent: { message: SENTINEL } }, { id: H('b') }] },
   });
   const [f] = await run({ GLITCHTIP_TOKEN: TOKEN }, fetch);
-  const masked = 'Error "…" at <url> for <email> n <n>';
+  const masked = 'Error … at … for …';
   expect(f?.source).toBe('glitchtip');
   expect(f?.fingerprints).toEqual([H('a'), H('b')]);
   expect(f?.title).toBe(`fix: ${masked}`);
@@ -164,37 +165,27 @@ it('builds public findings', async () => {
     expect(f?.body, value).toContain(value);
   }
   expect(`${f?.title}${f?.body}`).not.toContain(SENTINEL);
-  expect(f?.body).not.toMatch(/a@b\.co|a\.co\/1|123456|"x"|42/); // nor the raw title, nor the issue id
+  expect(f?.body).not.toMatch(/a@b\.co|a\.co|123456|"x"|42|\bn\b/); // nor the raw title, nor the issue id
 
-  // A quote closing past character 120 is masked before the cut; each further title is one masked kind.
+  // The title is an allowlist: exception types and fixed error words stay, any other run becomes one `…`.
+  const leaky = `TypeError: cannot connect to DB.INTERNAL.EXAMPLE \u201cprivate value\u201d maria@example.test 10.0.0.12 ${JWT}`;
   const titleCases: Array<[string, string]> = [
-    [`open quote text "${'z'.repeat(130)}" end`, 'open quote text "…" end'],
-    ['bad "secret value', 'bad "…"'],
-    ['Error "user \\"private-value\\" rejected" end', 'Error "…" end'],
-    ['Cannot open "C:\\dir\\private value\\', 'Cannot open "…"'],
-    ['Cannot open "C:\\dir\\" for "private value"', 'Cannot open "…"'],
-    ['Request failed: data:text/plain,private-value', 'Request failed: <url>'],
-    [`jwt ${['eyJ' + 'hbGciOiJub25lIn0', 'eyJzdWIiOiJ4In0', 'c2ln'].join('.')} gh ${'gh' + 'p_' + 'A1b2'.repeat(9)}`, 'jwt <secret> gh <secret>'],
-    [`aws ${'AKIA' + 'Q'.repeat(16)} slack ${'xox' + 'b-' + '1234-abcd'} raw ${'q7Zp'.repeat(6)}`, 'aws <secret> slack <secret> raw <secret>'],
-    ['Upstream rejected Authorization: Basic dXNlcjpwYXNz', 'Upstream rejected Authorization: <secret>'],
-    ['Error "key: abc\\"private value" end', 'Error "…" end'],
-    ['bad session=abc1 and Cookie: sid ok', 'bad session=<secret> and Cookie: <secret> ok'],
-    ['bad pwd=hunter2 passwd: x pin 12 ok', 'bad pwd=<secret> passwd: <secret> pin <secret> ok'],
-    ['ENOENT /home/maria/notes.txt and C:\\Users\\maria\\x.doc', 'ENOENT <path> and <path>'],
-    ['connect 10.0.0.12:5432 or [fe80::1] failed', 'connect <ip>:<n> or [<ip>] failed'],
-    ['lookup db.internal.example failed; JSON.parse ok', 'lookup <host> failed; JSON.parse ok'],
-    ["Can't open 'private value'", 'Can\'t open "…"'],
-    ['redis://cache.internal/queue down', '<url> down'],
-    ['Request with Bearer fixture_key_ALPHA failed', 'Request with Bearer <secret> failed'],
-    ['Failure\n\n## Extra section', 'Failure ## Extra section'],
-    ['y'.repeat(200), 'y'.repeat(120)],
-    ['a'.repeat(119) + '🚗🚗', 'a'.repeat(119) + '🚗'],
-    ['a'.repeat(200_000), 'a'.repeat(120)],
+    [leaky, 'TypeError: cannot connect to …'],
+    ["Cannot read properties of undefined (reading 'x')", 'Cannot read properties of undefined …'],
+    ['ValidationException: Invalid value "secret" at /home/maria, key: abc1 found', 'ValidationException: Invalid value … at … key: … found'],
+    ['mariaError: Bearer abc123 timed out', '… timed out'],
+    ['Failure\n\n## Extra section', 'Failure …'],
+    [`${'error '.repeat(30)}`, 'error '.repeat(20).trimEnd()],
+    [`error "${'z'.repeat(300)}" ${'a'.repeat(200_000)}`, 'error …'],
   ];
   for (const [raw, expected] of titleCases) {
     const [g] = await run({ GLITCHTIP_TOKEN: TOKEN }, oneIssue(raw).fetch);
     expect(g?.title, raw.slice(0, 24)).toBe(`fix: ${expected}`);
     expect(g?.body.match(/^## /gm), raw.slice(0, 24)).toHaveLength(5);
     expect(g?.body, raw.slice(0, 24)).toContain(`The error \`${expected}\` no longer occurs.`);
+  }
+  for (const secret of ['DB.INTERNAL', 'INTERNAL.EXAMPLE', 'private value', 'maria', '10.0.0.12', JWT]) {
+    const [g] = await run({ GLITCHTIP_TOKEN: TOKEN }, oneIssue(leaky).fetch);
+    expect(`${g?.title}${g?.body}`, secret).not.toContain(secret);
   }
 });
