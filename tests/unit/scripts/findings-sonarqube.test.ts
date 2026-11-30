@@ -163,13 +163,15 @@ it('builds the finding for each rule', async () => {
   ];
   const n = 200;
   const big = Array.from({ length: n }, (_, i) =>
-    issue({ key: `b${i}`, rule: 'big', component: `${PROJECT}:src/file${String(i).padStart(3, '0')}.ts`, line: 1, message: 'x'.repeat(284) }));
+    issue({ key: `b${i}`, rule: 'big', component: `${PROJECT}:src/file${String(i).padStart(3, '0')}.ts`, line: 1, message: 'x'.repeat(279) }));
   // All lines fit at exactly 60000 characters (marker included), though "…and 1 more location" would not.
-  const fit = [...Array.from({ length: 197 }, (_, i) => issue({ key: `f${i}`, rule: 'fit', component: `${PROJECT}:a`, message: 'y'.repeat(i < 196 ? 300 : 213) })),
-    issue({ key: 'fb', rule: 'fit', component: `${PROJECT}:b`, message: 'm' })];
-  const all = [...small, ...big, ...fit];
+  // One character more ('over') no longer fits, so it is cut with the "more" line.
+  const fitting = (rule: string, last: number) => [...Array.from({ length: 197 }, (_, i) =>
+    issue({ key: `${rule}${i}`, rule, component: `${PROJECT}:a`, message: 'y'.repeat(i < 196 ? 300 : last) })),
+  issue({ key: `${rule}b`, rule, component: `${PROJECT}:b`, message: 'm' })];
+  const all = [...small, ...big, ...fitting('fit', 213), ...fitting('over', 214)];
   const findings = await read({ 1: page(all.length, all) });
-  expect(findings.map((f) => f.title.split(' ')[3])).toEqual(['aaa', 'big', 'fit']); // sorted by rule
+  expect(findings.map((f) => f.title.split(' ')[3])).toEqual(['aaa', 'big', 'fit', 'over']); // sorted by rule
 
   const aaa = findings[0]!;
   expect(aaa.title).toBe('chore: resolve SonarQube aaa at 3 locations');
@@ -204,7 +206,7 @@ it('builds the finding for each rule', async () => {
   expect(bigFinding.body).not.toContain(`- src/file${String(shown).padStart(3, '0')}.ts:1: `);
   expect(bigFinding.body).toContain(`- …and ${n - shown} more locations`); // shown + announced = n
   // And showing one more location would push the final body (marker included) over the limit.
-  const nextLine = `- src/file${String(shown).padStart(3, '0')}.ts:1: ${'x'.repeat(284)}`;
+  const nextLine = `- src/file${String(shown).padStart(3, '0')}.ts:1: ${'x'.repeat(279)}`;
   const moreDelta = `- …and ${n - shown - 1} more locations`.length - `- …and ${n - shown} more locations`.length;
   const withNext = final.length + nextLine.length + 1 + moreDelta;
   expect(withNext).toBeGreaterThan(60000);
@@ -214,4 +216,7 @@ it('builds the finding for each rule', async () => {
   expect(`${fitFinding.body}\n\n${marker('sonarqube', fitFinding.fingerprints[0]!)}`).toHaveLength(60000);
   expect(fitFinding.body).toContain('\n- b:1: m\n');
   expect(fitFinding.body).not.toContain('more location');
+  const over = findings[3]!;
+  expect(`${over.body}\n\n${marker('sonarqube', over.fingerprints[0]!)}`.length).toBeLessThanOrEqual(60000);
+  expect(over.body).toContain('- …and 2 more locations');
 });
