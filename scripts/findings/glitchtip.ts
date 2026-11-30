@@ -36,8 +36,8 @@ function nextLink(header: string | null): string | undefined {
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
-/** One line, bounded: a GlitchTip value can never open a new Markdown section. */
-const field = (v: unknown): string => text(v).replace(/\s+/g, ' ').trim().slice(0, 40);
+/** Only characters of levels, counts and ISO dates, bounded: no Markdown, mention or new section. */
+const field = (v: unknown): string => text(v).replace(/[^\w.:+-]/g, '').slice(0, 40);
 
 /** Error words a title may keep; any other word of the free-text GlitchTip title is dropped (C1). */
 const VOCABULARY = new Set(
@@ -52,17 +52,17 @@ const VOCABULARY = new Set(
 );
 const ERROR_TYPE = /^[A-Z][A-Za-z]{0,40}(?:Error|Exception)$/;
 
-/** An allowlist, not a mask: the title keeps only exception type names (`TypeError`) and the words of
+/** An allowlist, not a mask: the title keeps only a leading exception type name (`TypeError`) and the words of
  *  `VOCABULARY`, each with at most one trailing `:,.;!?`. Every other run of words becomes one `…`, so
  *  quoted text, URLs, e-mail addresses, digits, hosts, paths and tokens never reach the finding. The
  *  input is bounded first (C6) and the result cut to 120 characters. */
 function maskTitle(raw: string): string {
   const words = raw.slice(0, 2000).split(/\s+/).filter(Boolean);
-  const kept = words.map((word) => {
+  const kept = words.map((word, i) => {
     const m = /^([A-Za-z]+)([:,.;!?]?)$/.exec(word);
-    return m && (ERROR_TYPE.test(m[1]!) || VOCABULARY.has(m[1]!.toLowerCase())) ? word : '…';
+    return m && ((i === 0 && ERROR_TYPE.test(m[1]!)) || VOCABULARY.has(m[1]!.toLowerCase())) ? word : '…';
   });
-  return kept.filter((w, i) => w !== '…' || kept[i - 1] !== '…').join(' ').slice(0, 120).trimEnd();
+  return kept.filter((w, i) => w !== '…' || kept[i - 1] !== '…').join(' ').slice(0, 120).trimEnd() || '…';
 }
 
 function buildFinding(issue: Record<string, unknown>, fingerprints: string[]): Finding {

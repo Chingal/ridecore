@@ -144,7 +144,7 @@ it('builds public findings', async () => {
     level: 'warning',
     count: 7,
     firstSeen: 'F0',
-    lastSeen: 'L9\n\n## Injected',
+    lastSeen: 'L9\n\n## `@user` Injected',
     culprit: SENTINEL,
     shortId: SENTINEL,
     permalink: SENTINEL,
@@ -161,7 +161,7 @@ it('builds public findings', async () => {
   expect(f?.title).toBe(`fix: ${masked}`);
   const sections = ['Why it matters', 'Done when', 'How we check', 'Evidence', 'Effort / cost of delay'];
   expect(f?.body.match(/^## .*$/gm)).toEqual(sections.map((s) => `## ${s}`)); // exactly these five
-  for (const value of [`\`${masked}\``, '`warning`', 'Seen 7 time(s); first F0, last L9 ## Injected.']) {
+  for (const value of [`\`${masked}\``, '`warning`', 'Seen 7 time(s); first F0, last L9userInjected.']) {
     expect(f?.body, value).toContain(value);
   }
   expect(`${f?.title}${f?.body}`).not.toContain(SENTINEL);
@@ -174,6 +174,8 @@ it('builds public findings', async () => {
     ["Cannot read properties of undefined (reading 'x')", 'Cannot read properties of undefined …'],
     ['ValidationException: Invalid value "secret" at /home/maria, key: abc1 found', 'ValidationException: Invalid value … at … key: … found'],
     ['mariaError: Bearer abc123 timed out', '… timed out'],
+    ['NotFoundError: rider SecretValueError missing', 'NotFoundError: … missing'],
+    ['  ', '…'],
     ['Failure\n\n## Extra section', 'Failure …'],
     [`${'error '.repeat(30)}`, 'error '.repeat(20).trimEnd()],
     [`error "${'z'.repeat(300)}" ${'a'.repeat(200_000)}`, 'error …'],
