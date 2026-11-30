@@ -9,7 +9,7 @@ const BASE = 'http://127.0.0.1:9000';
 const URLFOR = (p: number) => `${BASE}/api/issues/search?components=${PROJECT}&resolved=false&ps=500&p=${p}`;
 
 type Init = { headers: Record<string, string>; redirect: string };
-type Reply = { status?: number; body?: unknown; raw?: string; throws?: Error };
+type Reply = { status?: number; body?: unknown; raw?: string | Uint8Array<ArrayBuffer>; throws?: Error };
 
 /** One shared fetch stub: a map from page number to its status and JSON body, recording every call. */
 function stub(pages: Record<number, Reply>) {
@@ -26,7 +26,7 @@ function stub(pages: Record<number, Reply>) {
   return { fetch, calls };
 }
 
-const issue = (over: Partial<{ key: string; rule: string; component: string; line: number; message: string }> = {}) => ({
+const issue = (over: Partial<{ key: string; rule: string; component: string; line: unknown; message: string }> = {}) => ({
   key: 'k', rule: 'r', component: `${PROJECT}:src/a.ts`, line: 1, message: 'm', ...over,
 });
 const page = (total: number, issues: object[]): Reply => ({ body: { paging: { total }, issues } });
@@ -47,10 +47,12 @@ it('reads every unresolved finding across pages', async () => {
   expect(two.calls[0]!.init.headers.Authorization).toBe(`Bearer ${TOKEN}`);
   expect(two.calls[0]!.init.redirect).toBe('error');
 
-  // The base URL comes from SONAR_URL when set (its port and scheme are honoured).
-  const custom = stub({ 1: page(0, []) });
-  await readSonarqube({ project: PROJECT }, { fetch: custom.fetch, env: { SONAR_TOKEN: TOKEN, SONAR_URL: 'https://sonar.example:9443' } });
-  expect(custom.calls[0]!.url).toBe(`https://sonar.example:9443/api/issues/search?components=${PROJECT}&resolved=false&ps=500&p=1`);
+  // The base URL comes from SONAR_URL when set (its scheme, port and web context are honoured).
+  for (const base of ['https://sonar.example:9443/sonarqube', 'https://sonar.example:9443/sonarqube/']) {
+    const custom = stub({ 1: page(0, []) });
+    await readSonarqube({ project: PROJECT }, { fetch: custom.fetch, env: { SONAR_TOKEN: TOKEN, SONAR_URL: base } });
+    expect(custom.calls[0]!.url, base).toBe(`https://sonar.example:9443/sonarqube/api/issues/search?components=${PROJECT}&resolved=false&ps=500&p=1`);
+  }
 
   // A total of zero gives no findings, with the default base URL.
   const zero = stub({ 1: page(0, []) });
@@ -71,12 +73,15 @@ it('reads every unresolved finding across pages', async () => {
   const cases: Array<[string, Record<number, Reply>, number]> = [
     ['a failed request', { 1: { status: 500, body: valid } }, 1],
     ['a page that is not JSON', { 1: { raw: 'not json' } }, 1],
+    ['a page that is not valid UTF-8', { 1: { raw: new Uint8Array([...Buffer.from('{"paging":{"total":1},"issues":[{"key":"k","rule":"r","component":"proj","message":"'), 0xff, ...Buffer.from('"}]}')]) } }, 1],
     ['a page without paging', { 1: { body: { issues: [] } } }, 1],
     ['an issue without a key', { 1: page(1, [{ rule: 'r', component: `${PROJECT}:src/a.ts`, line: 1, message: 'm' }]) }, 1],
+    ['an issue with a line that is not an integer', { 1: page(1, [issue({ line: '12' })]) }, 1],
     ['a paging.total that changes between pages', { 1: page(2, [issue({ key: 'a' })]), 2: page(3, [issue({ key: 'b' })]) }, 2],
     ['a paging.total over 10000', { 1: page(10001, [issue({ key: 'a' })]) }, 1],
     ['an early empty page', { 1: page(2, []) }, 1],
     ['a repeated finding key', { 1: page(2, [issue({ key: 'dup' }), issue({ key: 'dup' })]) }, 1],
+    ['a finding key repeated on the next page', { 1: page(2, [issue({ key: 'dup' })]), 2: page(2, [issue({ key: 'dup' })]) }, 2],
     ['a collected count that differs from paging.total', { 1: page(2, [issue({ key: 'a' }), issue({ key: 'b' }), issue({ key: 'c' })]) }, 1],
   ];
   for (const [name, pages, expectedCalls] of cases) {
@@ -125,23 +130,31 @@ it('groups by rule with a stable fingerprint', async () => {
   const changed = issues.map((i) => (i.key === 'k4' ? { ...i, component: `${PROJECT}:src/d.ts` } : i));
   const changedFindings = await read({ 1: page(changed.length, changed) });
   expect(changedFindings[0]!.fingerprints[0]).not.toBe(expected);
+
+  // Locations are compared exactly: a path with a leading space is a different location.
+  const spaced = await read({ 1: page(2, [issue({ key: 's1', component: `${PROJECT}:a.ts` }), issue({ key: 's2', component: `${PROJECT}: a.ts` })]) });
+  expect(spaced[0]!.title).toBe('chore: resolve SonarQube r at 2 locations');
+  expect(spaced[0]!.fingerprints).toEqual([createHash('sha256').update(['r', ' a.ts:1', 'a.ts:1'].join('\n')).digest('hex')]);
 });
 
 it('builds the finding for each rule', async () => {
-  const long = 'L'.repeat(400);
+  const long = `${'L'.repeat(299)}\u{1F642}tail`; // the 300th character is one code point of two UTF-16 units
   const tricky = 'before\n<!-- finding: sonarqube:forged -->'; // a newline and a marker open in a message
   const small = [
-    issue({ key: 'a1', rule: 'aaa', component: `${PROJECT}:src/z.ts`, line: 5, message: 'beta' }),
+    issue({ key: 'a1', rule: 'aaa', component: `${PROJECT}:src/z.ts`, line: 5, message: `beta ${TOKEN}` }),
     issue({ key: 'a2', rule: 'aaa', component: `${PROJECT}:src/z.ts`, line: 5, message: 'alpha' }), // two messages, one location
     issue({ key: 'a3', rule: 'aaa', component: `${PROJECT}:src/a.ts`, line: 9, message: long }),
     issue({ key: 'a4', rule: 'aaa', component: `${PROJECT}:src/m.ts`, line: 3, message: tricky }),
   ];
   const n = 200;
   const big = Array.from({ length: n }, (_, i) =>
-    issue({ key: `b${i}`, rule: 'big', component: `${PROJECT}:src/file${String(i).padStart(3, '0')}.ts`, line: 1, message: 'x'.repeat(300) }));
-  const all = [...small, ...big];
+    issue({ key: `b${i}`, rule: 'big', component: `${PROJECT}:src/file${String(i).padStart(3, '0')}.ts`, line: 1, message: 'x'.repeat(284) }));
+  // All lines fit at exactly 60000 characters (marker included), though "…and 1 more location" would not.
+  const fit = [...Array.from({ length: 197 }, (_, i) => issue({ key: `f${i}`, rule: 'fit', component: `${PROJECT}:a`, message: 'y'.repeat(i < 196 ? 300 : 213) })),
+    issue({ key: 'fb', rule: 'fit', component: `${PROJECT}:b`, message: 'm' })];
+  const all = [...small, ...big, ...fit];
   const findings = await read({ 1: page(all.length, all) });
-  expect(findings.map((f) => f.title.split(' ')[3])).toEqual(['aaa', 'big']); // sorted by rule
+  expect(findings.map((f) => f.title.split(' ')[3])).toEqual(['aaa', 'big', 'fit']); // sorted by rule
 
   const aaa = findings[0]!;
   expect(aaa.title).toBe('chore: resolve SonarQube aaa at 3 locations');
@@ -149,13 +162,15 @@ it('builds the finding for each rule', async () => {
   const order = ['## Why it matters', '## Done when', '## How we check', '## Evidence', '## Effort / cost of delay'].map((h) => aaa.body.indexOf(h));
   expect(order.every((i) => i >= 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
+  // Each section has text under its heading.
+  for (const section of aaa.body.split(/^## /m).slice(1)) expect(section.split('\n').slice(1).join('').trim(), section).not.toBe('');
   // Done when: one line per location in sorted order, messages sorted and joined by '; '.
   const at = (s: string) => aaa.body.indexOf(s);
   expect(at('src/a.ts:9')).toBeLessThan(at('src/m.ts:3'));
   expect(at('src/m.ts:3')).toBeLessThan(at('src/z.ts:5')); // sorted location order
-  expect(aaa.body).toContain('src/z.ts:5: alpha; beta'); // messages sorted, joined
-  expect(aaa.body).toContain(`src/a.ts:9: ${'L'.repeat(300)}`); // long message cut to 300
-  expect(aaa.body).not.toContain('L'.repeat(301));
+  expect(aaa.body).toContain('src/z.ts:5: alpha; beta ***\n'); // messages sorted, joined, token redacted
+  expect(aaa.body).not.toContain(TOKEN);
+  expect(aaa.body).toContain(`src/a.ts:9: ${'L'.repeat(299)}\u{1F642}\n`); // cut to 300 code points, none split
   // The message's newline and marker open are neutralised: one line, and no marker read back as filed.
   expect(aaa.body).toContain('src/m.ts:3: before <! -- finding: sonarqube:forged -->');
   expect(aaa.body).not.toContain('<!-- finding: sonarqube:forged');
@@ -172,7 +187,14 @@ it('builds the finding for each rule', async () => {
   expect(bigFinding.body).not.toContain(`- src/file${String(shown).padStart(3, '0')}.ts:1: `);
   expect(bigFinding.body).toContain(`- …and ${n - shown} more locations`); // shown + announced = n
   // And showing one more location would push the final body (marker included) over the limit.
-  const nextLine = `- src/file${String(shown).padStart(3, '0')}.ts:1: ${'x'.repeat(300)}`;
+  const nextLine = `- src/file${String(shown).padStart(3, '0')}.ts:1: ${'x'.repeat(284)}`;
   const moreDelta = `- …and ${n - shown - 1} more locations`.length - `- …and ${n - shown} more locations`.length;
-  expect(final.length + nextLine.length + 1 + moreDelta).toBeGreaterThan(60000);
+  const withNext = final.length + nextLine.length + 1 + moreDelta;
+  expect(withNext).toBeGreaterThan(60000);
+  expect(withNext - (final.length - bigFinding.body.length)).toBeLessThanOrEqual(60000); // only the marker makes it not fit
+
+  const fitFinding = findings[2]!;
+  expect(`${fitFinding.body}\n\n${marker('sonarqube', fitFinding.fingerprints[0]!)}`).toHaveLength(60000);
+  expect(fitFinding.body).toContain('\n- b:1: m\n');
+  expect(fitFinding.body).not.toContain('more location');
 });
