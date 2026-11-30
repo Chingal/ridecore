@@ -28,8 +28,8 @@ interface Collected {
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';
-// Non-empty and on one line, so a location or rule can never forge another in the fingerprint.
-const isId = (v: unknown): v is string => isString(v) && v !== '' && ![...v].some((c) => c < ' ' || c === '\u007f');
+// Non-empty, well-formed and on one line, so a location or rule can never forge another in the fingerprint.
+const isId = (v: unknown): v is string => isString(v) && v !== '' && !/[\p{Cc}\p{Cs}]/u.test(v);
 
 /** Replaces the token, raw and JSON-escaped, with `***`. */
 function redact(text: string, token: string): string {
@@ -88,7 +88,8 @@ async function collect(project: string, token: string, fetch: FetchLike, base: s
     for (const raw of data.issues) {
       const { key, rule, component, message, line } = Object(raw) as Record<string, unknown>;
       const badLine = line !== undefined && !(Number.isSafeInteger(line) && (line as number) >= 0);
-      if (!isId(key) || !isId(rule) || !isId(component) || !isString(message) || badLine) {
+      const inProject = component === project || (isString(component) && component.startsWith(`${project}:`));
+      if (!isId(key) || !isId(rule) || !isId(component) || !inProject || !isString(message) || badLine) {
         throw new Error('SonarQube returned a malformed issue');
       }
       if (keys.has(key)) throw new Error('SonarQube returned a repeated issue key');
@@ -108,7 +109,7 @@ const clean = (s: string, token: string) =>
 
 function locationOf(component: string, line: number, project: string): string {
   if (component === project) return '(project)';
-  return `${component.startsWith(`${project}:`) ? component.slice(project.length + 1) : component}:${line}`;
+  return `${component.slice(project.length + 1)}:${line}`;
 }
 
 function group(collected: Collected[], project: string, token: string): Finding[] {

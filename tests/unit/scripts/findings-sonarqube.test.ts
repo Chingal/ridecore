@@ -88,6 +88,8 @@ it('reads every unresolved finding across pages', async () => {
     ['a page without paging', { 1: { body: { issues: [] } } }, 1],
     ['an issue without a key', { 1: page(1, [{ rule: 'r', component: `${PROJECT}:src/a.ts`, line: 1, message: 'm' }]) }, 1],
     ['an issue with an empty rule', { 1: page(1, [issue({ rule: '' })]) }, 1],
+    ['a component of another project', { 1: page(1, [issue({ component: `${PROJECT}-other:src/a.ts` })]) }, 1],
+    ['a component with a lone surrogate', { 1: page(1, [issue({ component: `${PROJECT}:a\uD800.ts` })]) }, 1],
     ['a component with a newline', { 1: page(1, [issue({ component: `${PROJECT}:a.ts:1\nb.ts` })]) }, 1],
     ['an issue with a line that is not an integer', { 1: page(1, [issue({ line: '12' })]) }, 1],
     ['a paging.total that changes between pages', { 1: page(2, [issue({ key: 'a' })]), 2: page(3, [issue({ key: 'b' })]) }, 2],
