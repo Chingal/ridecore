@@ -100,7 +100,7 @@ describe('createErrorReporter', () => {
 
   it('never parses stack frames out of a multiline message', async () => {
     const fetch = vi.fn(async () => new Response('{}'));
-    const secret = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwLTEifQ.c2lnbmF0dXJlLXZhbHVl';
+    const secret = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwLTEifQ.c2lnbmF0dXJlLXZhbHVl'; // gitleaks:allow (fake test token)
     const err = new Error(`first\n    at ${secret}:1:1`);
     await createErrorReporter(DSN, { fetch })(err, {});
     const body = (fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string;
@@ -119,7 +119,7 @@ describe('createErrorReporter', () => {
 
   it('never leaks part of a token cut by the size bound', async () => {
     const fetch = vi.fn(async () => new Response('{}'));
-    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJyaWRlciJ9.c2lnbmF0dXJlLXZhbHVlLWxvbmc';
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJyaWRlciJ9.c2lnbmF0dXJlLXZhbHVlLWxvbmc'; // gitleaks:allow (fake test token)
     for (const pad of [1988, 2000, 2030, 2040]) {
       await createErrorReporter(DSN, { fetch })(new Error(`${'x'.repeat(pad)} ${jwt}`), {});
     }
