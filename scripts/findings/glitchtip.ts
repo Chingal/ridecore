@@ -41,7 +41,8 @@ const field = (v: unknown): string => text(v).replace(/\s+/g, ' ').trim().slice(
 
 /** Bounds the title (C6) without keeping a cut word (C2), makes it one line, masks quoted text (from the
  *  first to the last double quote, or to the end), the value after a credential word, URLs, e-mail
- *  addresses, known token prefixes, long runs mixing letters and digits, and long digit runs, then cuts it to 120 characters
+ *  addresses, absolute paths, IP addresses, known token prefixes, long runs mixing letters and digits,
+ *  lowercase dotted host names and long digit runs, then cuts it to 120 characters
  *  without splitting a surrogate pair. A heuristic: it over-masks rather than leak. */
 function maskTitle(raw: string): string {
   const bounded = raw.length > 2000 ? raw.slice(0, 2000).replace(/\s\S*$/, '') : raw;
@@ -49,11 +50,14 @@ function maskTitle(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/".*"|"[^"]*$|`[^`]*(?:`|$)|(?<!\w)'.*?(?:'(?!\w)|$)/g, '"…"')
-    .replace(/(bearer|basic|token|secret|password|key|auth\w*|credentials?|session\w*|cookie)\b([\s:=]+)(?:(?:bearer|basic)\s+)?[^\s"'`\\]+/gi, '$1$2<secret>')
+    .replace(/(bearer|basic|token|secret|pass\w*|pwd|pin|key|auth\w*|credentials?|session\w*|cookie)\b([\s:=]+)(?:(?:bearer|basic)\s+)?[^\s"'`\\]+/gi, '$1$2<secret>')
     .replace(/\b(?:[a-z][a-z0-9+.-]*:\/\/|data:)\S+/gi, '<url>')
     .replace(/\S+/g, (word) => (word.includes('@') ? '<email>' : word))
+    .replace(/(?<![\w:/])\/[^\s"'`]+|\b[a-z]:\\[^\s"'`]*/gi, '<path>')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b|(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi, '<ip>')
     .replace(/\b(?:gh[pousr]_|github_pat_|[spr]k_|xox[a-z]-|AKIA|ASIA|eyJ)[\w+/=.-]{8,}/g, '<secret>')
     .replace(/[\w+/=.-]{20,}/g, (run) => (/\d/.test(run) && /[a-z]/i.test(run) ? '<secret>' : run))
+    .replace(/\b(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*\b/g, '<host>')
     .replace(/\d{4,}/g, '<n>');
   return Array.from(masked).slice(0, 120).join('');
 }
