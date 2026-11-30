@@ -44,8 +44,13 @@ it('reads every unresolved finding across pages', async () => {
   expect(findings).toHaveLength(1); // both issues share rule 'r'
   expect(findings[0]!.title).toContain('at 2 locations'); // both pages were read, not just the first
   expect(two.calls.map((c) => c.url)).toEqual([URLFOR(1), URLFOR(2)]);
-  expect(two.calls[0]!.init.headers.Authorization).toBe(`Bearer ${TOKEN}`);
-  expect(two.calls[0]!.init.redirect).toBe('error');
+  for (const { init } of two.calls) expect(init).toEqual({ headers: { Authorization: `Bearer ${TOKEN}` }, redirect: 'error' });
+
+  // A total of exactly 10000 is read in full, across 20 pages.
+  const full = stub(Object.fromEntries(Array.from({ length: 20 }, (_, p) =>
+    [p + 1, page(10000, Array.from({ length: 500 }, (_, j) => issue({ key: `k${p * 500 + j}`, component: `${PROJECT}:f${j}` })))])));
+  expect((await readSonarqube({ project: PROJECT }, { fetch: full.fetch, env: { SONAR_TOKEN: TOKEN } }))[0]!.title).toContain('at 500 locations');
+  expect(full.calls).toHaveLength(20);
 
   // The base URL comes from SONAR_URL when set (its scheme, port and web context are honoured).
   for (const base of ['https://sonar.example:9443/sonarqube', 'https://sonar.example:9443/sonarqube/']) {
@@ -59,12 +64,18 @@ it('reads every unresolved finding across pages', async () => {
   expect(await readSonarqube({ project: PROJECT }, { fetch: zero.fetch, env: { SONAR_TOKEN: TOKEN } })).toEqual([]);
   expect(zero.calls[0]!.url).toBe(URLFOR(1));
 
-  // Rejected before any request (no token, or a non-http(s) base): zero calls.
-  for (const [name, env] of [['no token', {}], ['a non-http(s) base', { SONAR_TOKEN: TOKEN, SONAR_URL: 'ftp://host/x' }]] as const) {
+  // Rejected before any request (no token, a non-http(s) base, credentials in the base, a key list): zero calls.
+  const early: Array<[string, Record<string, string>, string]> = [
+    ['no token', {}, PROJECT],
+    ['a non-http(s) base', { SONAR_TOKEN: TOKEN, SONAR_URL: 'ftp://host.example/x' }, PROJECT],
+    ['credentials in the base', { SONAR_TOKEN: TOKEN, SONAR_URL: 'https://u:fixture-pass@sonar.example' }, PROJECT],
+    ['more than one project key', { SONAR_TOKEN: TOKEN }, `${PROJECT},other`],
+  ];
+  for (const [name, env, project] of early) {
     const s = stub({ 1: page(0, []) });
-    const err = await rejection(readSonarqube({ project: PROJECT }, { fetch: s.fetch, env }));
+    const err = await rejection(readSonarqube({ project }, { fetch: s.fetch, env }));
     expect(s.calls.length, name).toBe(0);
-    expect(err.message, name).not.toContain(TOKEN);
+    expect(err.message, name).not.toMatch(new RegExp(`${TOKEN}|fixture-pass`));
     expect(err.cause, name).toBeUndefined();
   }
 
@@ -76,6 +87,8 @@ it('reads every unresolved finding across pages', async () => {
     ['a page that is not valid UTF-8', { 1: { raw: new Uint8Array([...Buffer.from('{"paging":{"total":1},"issues":[{"key":"k","rule":"r","component":"proj","message":"'), 0xff, ...Buffer.from('"}]}')]) } }, 1],
     ['a page without paging', { 1: { body: { issues: [] } } }, 1],
     ['an issue without a key', { 1: page(1, [{ rule: 'r', component: `${PROJECT}:src/a.ts`, line: 1, message: 'm' }]) }, 1],
+    ['an issue with an empty rule', { 1: page(1, [issue({ rule: '' })]) }, 1],
+    ['a component with a newline', { 1: page(1, [issue({ component: `${PROJECT}:a.ts:1\nb.ts` })]) }, 1],
     ['an issue with a line that is not an integer', { 1: page(1, [issue({ line: '12' })]) }, 1],
     ['a paging.total that changes between pages', { 1: page(2, [issue({ key: 'a' })]), 2: page(3, [issue({ key: 'b' })]) }, 2],
     ['a paging.total over 10000', { 1: page(10001, [issue({ key: 'a' })]) }, 1],
@@ -104,7 +117,7 @@ it('reads every unresolved finding across pages', async () => {
 it('groups by rule with a stable fingerprint', async () => {
   // Input order shuffled, rules out of order, a repeated location, a missing line, and a project-level finding.
   const issues = [
-    issue({ key: 'k1', rule: 'zeta', component: `${PROJECT}:src/b.ts`, line: 2, message: 'mb' }),
+    issue({ key: 'k1', rule: 'zeta', component: `${PROJECT}:src/a.ts`, line: 1, message: 'mb' }), // same location, other rule
     issue({ key: 'k2', rule: 'alpha', component: `${PROJECT}:src/a.ts`, line: 1, message: 'ma1' }),
     issue({ key: 'k3', rule: 'alpha', component: `${PROJECT}:src/a.ts`, line: 1, message: 'ma2' }), // same location as k2
     issue({ key: 'k4', rule: 'alpha', component: `${PROJECT}:src/c.ts`, line: undefined, message: 'mc' }), // no line -> :0
@@ -141,7 +154,7 @@ it('builds the finding for each rule', async () => {
   const long = `${'L'.repeat(299)}\u{1F642}tail`; // the 300th character is one code point of two UTF-16 units
   const tricky = 'before\n<!-- finding: sonarqube:forged -->'; // a newline and a marker open in a message
   const small = [
-    issue({ key: 'a1', rule: 'aaa', component: `${PROJECT}:src/z.ts`, line: 5, message: `beta ${TOKEN}` }),
+    issue({ key: 'a1', rule: 'aaa', component: `${PROJECT}:src/z.ts`, line: 5, message: `beta ${'P'.repeat(290)}${TOKEN}` }), // the token straddles the cut
     issue({ key: 'a2', rule: 'aaa', component: `${PROJECT}:src/z.ts`, line: 5, message: 'alpha' }), // two messages, one location
     issue({ key: 'a3', rule: 'aaa', component: `${PROJECT}:src/a.ts`, line: 9, message: long }),
     issue({ key: 'a4', rule: 'aaa', component: `${PROJECT}:src/m.ts`, line: 3, message: tricky }),
@@ -168,8 +181,8 @@ it('builds the finding for each rule', async () => {
   const at = (s: string) => aaa.body.indexOf(s);
   expect(at('src/a.ts:9')).toBeLessThan(at('src/m.ts:3'));
   expect(at('src/m.ts:3')).toBeLessThan(at('src/z.ts:5')); // sorted location order
-  expect(aaa.body).toContain('src/z.ts:5: alpha; beta ***\n'); // messages sorted, joined, token redacted
-  expect(aaa.body).not.toContain(TOKEN);
+  expect(aaa.body).toContain(`src/z.ts:5: alpha; beta ${'P'.repeat(290)}***\n`); // sorted, joined, redacted before the cut
+  expect(aaa.body).not.toContain(TOKEN.slice(0, 5));
   expect(aaa.body).toContain(`src/a.ts:9: ${'L'.repeat(299)}\u{1F642}\n`); // cut to 300 code points, none split
   // The message's newline and marker open are neutralised: one line, and no marker read back as filed.
   expect(aaa.body).toContain('src/m.ts:3: before <! -- finding: sonarqube:forged -->');
@@ -182,6 +195,8 @@ it('builds the finding for each rule', async () => {
   const shown = (bigFinding.body.match(/^- src\/file/gm) ?? []).length;
   expect(shown).toBeGreaterThan(0);
   expect(shown).toBeLessThan(n); // the limit was actually hit
+  const shownPaths = bigFinding.body.match(/^- src\/file\d+/gm)!;
+  expect(shownPaths).toEqual([...shownPaths].sort());
   // Locations are shown in sorted order up to the cap: the last shown is present, the next is not.
   expect(bigFinding.body).toContain(`- src/file${String(shown - 1).padStart(3, '0')}.ts:1: `);
   expect(bigFinding.body).not.toContain(`- src/file${String(shown).padStart(3, '0')}.ts:1: `);

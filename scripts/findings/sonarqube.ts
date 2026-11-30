@@ -28,6 +28,8 @@ interface Collected {
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';
+// Non-empty and on one line, so a location or rule can never forge another in the fingerprint.
+const isId = (v: unknown): v is string => isString(v) && v !== '' && ![...v].some((c) => c < ' ' || c === '\u007f');
 
 /** Replaces the token, raw and JSON-escaped, with `***`. */
 function redact(text: string, token: string): string {
@@ -49,8 +51,10 @@ export function readSonarqube({ project }: { project: string }, { fetch, env }: 
 
 async function collect(project: string, token: string, fetch: FetchLike, base: string): Promise<Collected[]> {
   if (!token) throw new Error('SONAR_TOKEN is required');
+  if (!/^[\w.:-]+$/.test(project)) throw new Error('the project key must be one SonarQube key');
   const endpoint = new URL(base);
   if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') throw new Error('SONAR_URL must be an http(s) URL');
+  if (endpoint.username || endpoint.password) throw new Error('SONAR_URL must not carry credentials');
   const path = endpoint.pathname;
   endpoint.pathname = `${path.endsWith('/') ? path.slice(0, -1) : path}/api/issues/search`; // keeps a web context
 
@@ -84,7 +88,7 @@ async function collect(project: string, token: string, fetch: FetchLike, base: s
     for (const raw of data.issues) {
       const { key, rule, component, message, line } = Object(raw) as Record<string, unknown>;
       const badLine = line !== undefined && !(Number.isSafeInteger(line) && (line as number) >= 0);
-      if (!isString(key) || !isString(rule) || !isString(component) || !isString(message) || badLine) {
+      if (!isId(key) || !isId(rule) || !isId(component) || !isString(message) || badLine) {
         throw new Error('SonarQube returned a malformed issue');
       }
       if (keys.has(key)) throw new Error('SonarQube returned a repeated issue key');
