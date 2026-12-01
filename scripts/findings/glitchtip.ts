@@ -194,7 +194,9 @@ export async function runGlitchtip(
   const findings = await readGlitchtip({ org, project }, { fetch, env }).catch((e: unknown) => {
     throw new Error(mask(e instanceof Error ? e.message : String(e)));
   });
-  if (findings.some((f) => [f.title, f.body, ...f.fingerprints].some(carries))) {
+  const cut = field(token); // what the reader keeps of a token copied into a level, count or date
+  const shows = (s: string) => carries(s) || (cut.length >= 8 && s.includes(cut));
+  if (findings.some((f) => [f.title, f.body, ...f.fingerprints].some(shows))) {
     throw new Error('refusing to run: a finding contains the GlitchTip token');
   }
 

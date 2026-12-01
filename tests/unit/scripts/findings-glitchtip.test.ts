@@ -329,7 +329,7 @@ it('previews by default and files only the confirmed batch', async () => {
 
   // The token never reaches a thrown message or the console. Each case asserts its own structure.
   const benign = [{ id: '1', hashes: [hex(1)] }];
-  const tokenCases: Array<() => Promise<{ output: string; error?: Error; noGh?: boolean; calls: Array<{ argv: string[] }> }>> = [
+  const tokenCases: Array<() => Promise<{ output: string; error?: Error; noGh?: boolean; calls: Array<{ argv: string[] }>; token?: string }>> = [
     // a fake gh echoing the token in an error: the filer redacts it because it is passed as a secret.
     async () => {
       const { gh, calls } = makeGh((argv) => (argv[0] === 'api' ? { code: 1, stderr: `gh denied for ${TOKEN}` } : {}));
@@ -343,18 +343,19 @@ it('previews by default and files only the confirmed batch', async () => {
       const { output, error } = await captured(() => runCmd(makeFetch({ [issuesUrl()]: 'reject' }).fetch, gh));
       return { output, error, noGh: true, calls };
     },
-    // a reader finding whose body carries the token (a displayed level equal to the token) stops the run.
-    async () => {
+    // a reader finding whose body carries the token (a displayed level equal to it) stops the run, also when
+    // the reader keeps only a part of it (characters outside [\w.:+-] dropped, cut to 40).
+    ...[TOKEN, `${'k'.repeat(30)}/${'m'.repeat(30)}`].map((token) => async () => {
       const { gh, calls } = okGh();
-      const { output, error } = await captured(() => runCmd(glitchFetch([{ id: '1', hashes: [hex(1)], extra: { level: TOKEN } }]).fetch, gh));
-      return { output, error, noGh: true, calls };
-    },
+      const { output, error } = await captured(() => runCmd(glitchFetch([{ id: '1', hashes: [hex(1)], extra: { level: token } }]).fetch, gh, { token }));
+      return { output, error, noGh: true, calls, token };
+    }),
     // a hash equal to a (hex) token: the marker would print and post it, so the run stops too.
     async () => {
       const { gh, calls } = okGh();
       const { output, error } = await captured(() => runCmd(glitchFetch(benign).fetch, gh, { token: hex(1) }));
       expect(error?.message).toMatch(/a finding contains/);
-      return { output, error, noGh: true, calls };
+      return { output, error, noGh: true, calls, token: hex(1) };
     },
     // an --org, --project or --repo value that contains the token stops the run before any gh call (the
     // routes are healthy, so without the guard the run would reach listFiled).
@@ -395,14 +396,14 @@ it('previews by default and files only the confirmed batch', async () => {
         : n === 2 ? { stdout: 'https://github.com/fixture%2Btoken/x/issues/2' } : { code: 1, stderr: 'denied for fixture+token' });
       const { output, error } = await captured(() => runCmd(glitchFetch(two).fetch, gh, { token: 'fixture+token', confirm: id }));
       expect(error?.message).toBe('gh issue create failed (exit 1): denied for ***; created so far: https://github.com/***/x/issues/2');
-      return { output, error, calls };
+      return { output, error, calls, token: 'fixture+token' };
     },
   ];
   for (const scenario of tokenCases) {
-    const { output, error, noGh, calls } = await scenario();
+    const { output, error, noGh, calls, token = TOKEN } = await scenario();
     for (const text of [error?.message ?? '', output]) {
-      expect(text).not.toContain(TOKEN);
-      expect(text).not.toContain(encodeURIComponent(TOKEN));
+      expect(text).not.toContain(token);
+      expect(text).not.toContain(encodeURIComponent(token));
     }
     if (noGh) {
       expect(error).toBeDefined();
