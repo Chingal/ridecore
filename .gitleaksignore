@@ -1,0 +1,4 @@
+# Fake JWT fixtures in tests/unit/error-report.test.ts as first committed (36aa6d5).
+# The current file marks them with gitleaks:allow; these entries cover the history scan.
+36aa6d576a4baef45d1c09a5050c37deba0ab393:tests/unit/error-report.test.ts:generic-api-key:103
+36aa6d576a4baef45d1c09a5050c37deba0ab393:tests/unit/error-report.test.ts:jwt:122
