@@ -1,4 +1,4 @@
-.PHONY: up down deploy deploy-stateful deploy-api build package seed dev e2e e2e-local test lint dlq-demo outbox-demo outbox-demo-restore redrive demo-map mcp-token coverage demo load load-teardown
+.PHONY: up down deploy deploy-stateful deploy-api build package seed dev e2e e2e-local test lint dlq-demo outbox-demo outbox-demo-restore redrive demo-map mcp-token coverage demo load load-teardown faults
 
 # Floci (local AWS) endpoint and dummy credentials, pinned on every CDK/osls call so a deploy from
 # this Makefile can only ever reach Floci, whatever AWS settings the shell exports.
@@ -157,3 +157,7 @@ load:
 # Ends the load actors' trips and sets their drivers OFFLINE, e.g. after an interrupted run.
 load-teardown:
 	@node --import ./scripts/load-env.ts scripts/load/actors.ts teardown
+
+# DynamoDB fault scenarios through Toxiproxy (docs/fault-testing.md): SCENARIO=slow-dynamodb|dynamodb-down.
+faults:
+	node --import ./scripts/load-env.ts scripts/faults/run.ts $(SCENARIO)
