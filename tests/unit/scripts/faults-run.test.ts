@@ -34,18 +34,19 @@ function harness(over: Over = {}) {
     removeToxic: async (p: string, n: string) => (calls.push(`removeToxic ${p} ${n}`), over.toxi?.removeToxic?.(p, n)),
   } as Toxiproxy;
   const fetch = (async (url: string, init: RequestInit) => {
-    if (url === 'http://127.0.0.1:8474/version') return calls.push('GET /version'), over.health ? over.health() : answer(200, '2.12.0');
+    if (url === 'http://127.0.0.1:8474/version') return calls.push(`${init.method ?? 'GET'} /version`), over.health ? over.health() : answer(200, '2.12.0');
     requests.push({ url, init });
     return (over.probe ?? (() => answer()))(requests.length - 1);
   }) as typeof globalThis.fetch;
   const startAdapter = async (port: number) => {
     const s = { port, closed: false, endpoint: env.AWS_ENDPOINT_URL_DYNAMODB };
     servers.push(s);
+    calls.push('probe');
     const close = (cb?: () => void) => ((s.closed = true), cb?.());
     return { address: () => ({ address: '127.0.0.1', family: 'IPv4', port: 5555 }), close, closeAllConnections: () => {} } as unknown as Adapter;
   };
-  const runCommand = (...a: unknown[]) => (commands.push(a), over.command ? over.command() : 0);
-  const deps = { toxiproxy, fetch, runCommand, startAdapter, env, fileExists: () => over.envDeploy ?? true, signToken: over.sign ?? signToken, log: () => {}, error: (m: string) => void errors.push(m) };
+  const runCommand = (...a: unknown[]) => (commands.push(a), calls.push('probe'), over.command ? over.command() : 0);
+  const deps = { toxiproxy, fetch, runCommand, startAdapter, env, fileExists: (p: string) => p === '.env.deploy' && (over.envDeploy ?? true), signToken: over.sign ?? signToken, log: () => {}, error: (m: string) => void errors.push(m) };
   return { deps, calls, errors, requests, commands, servers };
 }
 
@@ -56,6 +57,7 @@ it('runner refuses to start without its preconditions', async () => {
   const cases: Array<[string | undefined, Over, string, string[]]> = [
     [undefined, {}, 'No scenario given. Usage: make faults SCENARIO=<slow-dynamodb|dynamodb-down>', []],
     ['nope', {}, 'Unknown scenario "nope". Usage: make faults SCENARIO=<slow-dynamodb|dynamodb-down>', []],
+    ['constructor', {}, 'Unknown scenario "constructor"', []],
     ['slow-dynamodb', { envDeploy: false }, "run 'make up'", []],
     ['slow-dynamodb', { health: async () => answer(503, '') }, health, ['GET /version']],
     ['slow-dynamodb', { health: () => Promise.reject(new TypeError('fetch failed')) }, health, ['GET /version']],
@@ -79,7 +81,7 @@ it('runner refuses to start without its preconditions', async () => {
 });
 
 it('runner removes only its own toxic', async () => {
-  const own = [...HAPPY, 'addToxic dynamodb slow-dynamodb', 'removeToxic dynamodb slow-dynamodb'];
+  const own = [...HAPPY, 'addToxic dynamodb slow-dynamodb', 'probe', 'removeToxic dynamodb slow-dynamodb'];
   const outcomes: Array<[Over, number, string | undefined]> = [
     [{ command: () => 0 }, 0, undefined],
     [{ command: () => 1 }, 1, 'Scenario "slow-dynamodb" failed its probe'],
@@ -134,7 +136,7 @@ it('dynamodb-down expects correlated 500s', async () => {
   expect((again.requests[1]?.init.headers as Record<string, string>)['idempotency-key']).not.toBe(headers['idempotency-key']);
 
   const wrong = [
-    () => answer(201, '{}'),
+    () => answer(201),
     () => answer(500, BODY.replace('INTERNAL', 'NOT_FOUND')),
     () => answer(500, BODY.replace('Internal server error', 'boom')),
     () => answer(500, BODY, {}),
@@ -150,12 +152,14 @@ it('dynamodb-down expects correlated 500s', async () => {
   }
 
   vi.useFakeTimers();
-  const slow = harness({ probe: (i) => (i === 1 ? stalled() : answer()), sign: async () => 'token' });
-  const run = runScenario('dynamodb-down', slow.deps);
-  await vi.advanceTimersByTimeAsync(9999);
-  expect(slow.servers.map((s) => s.closed)).toEqual([false]);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(await run).toBe(1);
-  expect(slow.errors.join('\n')).toContain('POST http://127.0.0.1:5555/trips did not complete within 10000 ms');
-  expect(slow.servers.map((s) => s.closed)).toEqual([true]);
+  for (const [stall, route] of [[0, 'GET http://127.0.0.1:5555/me/trips'], [1, 'POST http://127.0.0.1:5555/trips']] as const) {
+    const slow = harness({ probe: (i) => (i === stall ? stalled() : answer()), sign: async () => 'token' });
+    const run = runScenario('dynamodb-down', slow.deps);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(slow.servers.map((s) => s.closed)).toEqual([false]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await run).toBe(1);
+    expect(slow.errors.join('\n')).toContain(`${route} did not complete within 10000 ms`);
+    expect(slow.servers.map((s) => s.closed)).toEqual([true]);
+  }
 });

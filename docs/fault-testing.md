@@ -10,7 +10,7 @@ docker compose --profile faults up -d toxiproxy  # API on 127.0.0.1:8474, Dynamo
 make faults SCENARIO=slow-dynamodb               # or SCENARIO=dynamodb-down
 ```
 
-The runner (`scripts/faults/run.ts`) stops before touching Toxiproxy when `.env.deploy` is missing, and before any proxy or toxic change when `GET /version` does not answer within 2 s. It adds one toxic under a fixed name, runs the probe and removes that toxic whether the probe passed, failed or threw. If the toxic is already active it stops without deleting it.
+The runner (`scripts/faults/run.ts`) stops before touching Toxiproxy when `.env.deploy` is missing, and before any proxy or toxic change when `GET /version` does not answer within 2 s. It adds one toxic under a fixed name, runs the probe and removes that toxic whether the probe passed, failed or threw. If the toxic is already active it stops without deleting it. An existing `dynamodb` proxy is reused when its upstream matches, without checking its listener or enabled flag, so a hand-edited proxy can make `dynamodb-down` pass without any toxic in the path; reset Toxiproxy first if in doubt.
 
 ## Scenarios
 

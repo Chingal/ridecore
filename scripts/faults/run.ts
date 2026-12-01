@@ -78,7 +78,7 @@ const probes: Record<Scenario['probe'], (deps: RunnerDeps) => Promise<boolean>> 
 
 /** Returns the exit code: 0 only when the probe passed and the toxic was removed. */
 export async function runScenario(name: string | undefined, deps: RunnerDeps, scenarios = SCENARIOS): Promise<number> {
-  const scenario = name ? scenarios[name] : undefined;
+  const scenario = name && Object.hasOwn(scenarios, name) ? scenarios[name] : undefined;
   if (!scenario) {
     deps.error(`${name ? `Unknown scenario "${name}"` : 'No scenario given'}. Usage: make faults SCENARIO=<${Object.keys(scenarios).join('|')}>`);
     return 1;
