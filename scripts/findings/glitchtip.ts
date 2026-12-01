@@ -1,4 +1,6 @@
-import type { Finding } from './github.ts';
+import { spawnSync } from 'node:child_process';
+import { fileBatch, listFiled, planBatch, renderPreview } from './github.ts';
+import type { Finding, Gh, Plan } from './github.ts';
 
 /**
  * Reader for the quality lab (#38): turns every unresolved GlitchTip issue of one project, with all its
@@ -164,4 +166,70 @@ export async function readGlitchtip(
     findings.push(buildFinding(issue, fingerprints));
   }
   return findings;
+}
+
+/** The two labels of every filed issue; the filer checks `source:glitchtip`. */
+const LABELS = ['source:glitchtip', 'kind:bug'];
+
+export interface RunDeps extends GlitchtipDeps {
+  gh: Gh;
+}
+
+/** The command (#46): previews the batch of unfiled findings, or files it when `confirm` is its id. */
+export async function runGlitchtip(
+  { org, project, repo, confirm }: { org: string; project: string; repo: string; confirm?: string },
+  { fetch, env, gh }: RunDeps,
+): Promise<{ plan: Plan; urls: string[] }> {
+  const token = env.GLITCHTIP_TOKEN?.trim() ?? '';
+  const forms = token ? [token, encodeURIComponent(token)] : [];
+  const mask = (s: string) => forms.reduce((out, t) => out.split(t).join('***'), s);
+  const carries = (s: string) => forms.some((t) => s.includes(t));
+
+  // The preview prints the repository, the replay command and the finding text without redacting them.
+  if ([org, project, repo].some(carries)) {
+    throw new Error('refusing to run: an --org, --project or --repo value contains the GlitchTip token');
+  }
+  // A fresh Error without `cause`, which would still carry the raw message.
+  const findings = await readGlitchtip({ org, project }, { fetch, env }).catch((e: unknown) => {
+    throw new Error(mask(e instanceof Error ? e.message : String(e)));
+  });
+  if (findings.some((f) => carries(f.title) || carries(f.body))) {
+    throw new Error('refusing to run: a finding contains the GlitchTip token');
+  }
+
+  const secrets = { GLITCHTIP_TOKEN: token };
+  const plan = planBatch(findings, await listFiled(repo, 'glitchtip', { gh, secrets }));
+  if (confirm === undefined) {
+    const command = `node scripts/findings/glitchtip.ts --org ${org} --project ${project} --repo ${repo}`;
+    renderPreview(plan, { repo, labels: LABELS, command });
+    return { plan, urls: [] };
+  }
+  const urls = (await fileBatch(plan, { repo, labels: LABELS, confirm, gh, secrets })).map(mask);
+  for (const url of urls) console.log(url);
+  return { plan, urls };
+}
+
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  const flag = (name: string) => {
+    const i = argv.indexOf(name);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const [org, project, repo, confirm] = ['--org', '--project', '--repo', '--confirm'].map(flag);
+  if (!org || !project || !repo || (argv.includes('--confirm') && !confirm)) {
+    console.error('Usage: node scripts/findings/glitchtip.ts --org <org> --project <project> --repo <owner/name> [--confirm <batch id>]');
+    process.exit(1);
+  }
+  // `gh api --paginate --slurp` returns every issue of the repository: more than the 1 MiB default buffer.
+  const gh: Gh = (args, stdin) => {
+    const r = spawnSync('gh', args, { input: stdin, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (r.error) throw r.error;
+    return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? 1 };
+  };
+  try {
+    await runGlitchtip({ org, project, repo, confirm }, { fetch: (url, init) => globalThis.fetch(url, init), env: process.env, gh });
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
 }
