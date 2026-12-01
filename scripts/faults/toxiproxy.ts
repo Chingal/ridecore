@@ -22,6 +22,8 @@ export interface Toxiproxy {
   ensureProxy(name: string, listen: string, upstream: string): Promise<void>;
   /** Add a toxic to a proxy. Throws if a toxic with that name is already active. */
   addToxic(proxy: string, toxic: Toxic): Promise<void>;
+  /** Remove one toxic by name, leaving any others in place. */
+  removeToxic(proxy: string, name: string): Promise<void>;
   /** Remove every toxic currently on a proxy. */
   removeToxics(proxy: string): Promise<void>;
   /** Enable all proxies and remove all toxics. */
@@ -90,6 +92,10 @@ export function createToxiproxy(
       const res = await request('POST', path, toxic);
       if (res.status === 409) throw new Error(`toxic "${toxic.name}" is already active on proxy "${proxy}"`);
       await accepted('POST', path, undefined, res);
+    },
+
+    async removeToxic(proxy: string, name: string): Promise<void> {
+      await accepted('DELETE', `/proxies/${enc(proxy)}/toxics/${enc(name)}`);
     },
 
     async removeToxics(proxy: string): Promise<void> {
