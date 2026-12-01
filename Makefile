@@ -162,4 +162,4 @@ load-teardown:
 # CONFIRM=<batch id> files that batch. Needs GLITCHTIP_TOKEN and an authenticated gh.
 #   make glitchtip-issues ORG=<org> PROJECT=<project> REPO=<owner/name> [CONFIRM=<batch id>]
 glitchtip-issues:
-	@$(LOAD_ENV) && node scripts/findings/glitchtip.ts --org $(ORG) --project $(PROJECT) --repo $(REPO)$(if $(CONFIRM), --confirm $(CONFIRM))
+	@node --import ./scripts/load-env.ts scripts/findings/glitchtip.ts --org $(ORG) --project $(PROJECT) --repo $(REPO)$(if $(CONFIRM), --confirm $(CONFIRM))

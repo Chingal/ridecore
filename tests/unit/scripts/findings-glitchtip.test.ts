@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { readGlitchtip, runGlitchtip } from '../../../scripts/findings/glitchtip.ts';
+import { parseCli, readGlitchtip, runGlitchtip } from '../../../scripts/findings/glitchtip.ts';
 import { marker } from '../../../scripts/findings/github.ts';
 import type { Gh, GhResult } from '../../../scripts/findings/github.ts';
 
@@ -212,7 +212,7 @@ function makeGh(reply: (argv: string[], n: number) => Partial<GhResult> = () => 
   };
   return { gh, calls };
 }
-const createCalls = (calls: Array<{ argv: string[] }>) => calls.filter((c) => c.argv[0] === 'issue');
+const createCalls = <C extends { argv: string[] }>(calls: C[]) => calls.filter((c) => c.argv[0] === 'issue');
 /** A `gh api --slurp` page carrying the already-filed marker bodies; `gh issue create` returns an issue URL. */
 const apiPages = (filed: string[]) => JSON.stringify([filed.map((body, i) => ({ number: i + 1, body }))]);
 const okGh = (filed: string[] = []) =>
@@ -279,13 +279,14 @@ it('previews by default and files only the confirmed batch', async () => {
   expect(preview.output).toContain('2 to file in owner/repo with labels source:glitchtip, kind:bug');
   expect(preview.output).toContain('### fix: …');
   expect(preview.output).toContain(marker('glitchtip', hex(1)));
-  expect(preview.output).toContain(`to file: node scripts/findings/glitchtip.ts --org acme --project web --repo owner/repo --confirm ${goodId}`);
+  expect(preview.output).toContain(`to file: node --import ./scripts/load-env.ts scripts/findings/glitchtip.ts --org acme --project web --repo owner/repo --confirm ${goodId}`);
   {
     const { gh, calls } = okGh();
     const { output, result } = await captured(() => runCmd(glitchFetch(two).fetch, gh, { confirm: goodId }));
     const creates = createCalls(calls);
     expect(creates).toHaveLength(2);
-    for (const c of creates) {
+    for (const [i, c] of creates.entries()) {
+      expect(c.stdin).toContain(marker('glitchtip', hex(i + 1))); // the body carries the dedup marker
       expect(c.argv).toEqual(['issue', 'create', '-R', REPO, '--title', 'fix: …', '--body-file', '-', '--label', 'source:glitchtip', '--label', 'kind:bug']);
     }
     expect(result?.urls).toEqual([ghUrl(2), ghUrl(3)]);
@@ -319,6 +320,13 @@ it('previews by default and files only the confirmed batch', async () => {
     expect(result?.plan.duplicates.map((f) => f.fingerprints)).toEqual([[hex(1), hex(2)]]);
   }
 
+  // The CLI forwards every flag, --confirm included, and refuses a repeated, unknown or stray value.
+  const args = ['--org', 'acme', '--project', 'web', '--repo', REPO];
+  expect(parseCli([...args, '--confirm', 'abc'])).toEqual({ org: 'acme', project: 'web', repo: REPO, confirm: 'abc' });
+  for (const bad of [[...args, '--org', `acme-${TOKEN}`], [...args, 'extra'], [...args, '--confirm'], [...args, '--confirm', ''], [...args, '--x', '1'], args.slice(2)]) {
+    expect(parseCli(bad), bad.join(' ')).toBeUndefined();
+  }
+
   // The token never reaches a thrown message or the console. Each case asserts its own structure.
   const benign = [{ id: '1', hashes: [hex(1)] }];
   const tokenCases: Array<() => Promise<{ output: string; error?: Error; noGh?: boolean; calls: Array<{ argv: string[] }> }>> = [
@@ -341,30 +349,22 @@ it('previews by default and files only the confirmed batch', async () => {
       const { output, error } = await captured(() => runCmd(glitchFetch([{ id: '1', hashes: [hex(1)], extra: { level: TOKEN } }]).fetch, gh));
       return { output, error, noGh: true, calls };
     },
-    // an --org value that contains the token stops the run before any gh call (its routes are healthy,
-    // so without the guard the run would reach listFiled).
-    async () => {
-      const org = `acme-${TOKEN}`;
-      const { gh, calls } = okGh();
-      const { output, error } = await captured(() => runCmd(argFetch(org, 'web').fetch, gh, { org }));
-      expect(error?.message).toMatch(/--org, --project or --repo/);
-      return { output, error, noGh: true, calls };
-    },
-    // a --project value that contains the token stops the run before any gh call.
-    async () => {
-      const project = `web-${TOKEN}`;
-      const { gh, calls } = okGh();
-      const { output, error } = await captured(() => runCmd(argFetch('acme', project).fetch, gh, { project }));
-      expect(error?.message).toMatch(/--org, --project or --repo/);
-      return { output, error, noGh: true, calls };
-    },
-    // a --repo value that contains the token stops the run before any gh call (org/project are healthy).
+    // a hash equal to a (hex) token: the marker would print and post it, so the run stops too.
     async () => {
       const { gh, calls } = okGh();
-      const { output, error } = await captured(() => runCmd(glitchFetch(benign).fetch, gh, { repo: `owner/${TOKEN}` }));
-      expect(error?.message).toMatch(/--org, --project or --repo/);
+      const { output, error } = await captured(() => runCmd(glitchFetch(benign).fetch, gh, { token: hex(1) }));
+      expect(error?.message).toMatch(/a finding contains/);
       return { output, error, noGh: true, calls };
     },
+    // an --org, --project or --repo value that contains the token stops the run before any gh call (the
+    // routes are healthy, so without the guard the run would reach listFiled).
+    ...(['org', 'project', 'repo'] as const).map((key) => async () => {
+      const v = { org: 'acme', project: 'web', repo: REPO, [key]: key === 'repo' ? `owner/${TOKEN}` : `x-${TOKEN}` };
+      const { gh, calls } = okGh();
+      const { output, error } = await captured(() => runCmd(argFetch(v.org, v.project).fetch, gh, v));
+      expect(error?.message, key).toMatch(/--org, --project or --repo/);
+      return { output, error, noGh: true, calls };
+    }),
     // a successful preview whose raw reader input carries the token in fields the finding never copies.
     async () => {
       const { gh, calls } = okGh();
@@ -385,7 +385,17 @@ it('previews by default and files only the confirmed batch', async () => {
       const plus = makeGh((argv, n) => (argv[0] === 'api' ? { stdout: apiPages([]) } : { stdout: `https://github.com/fixture%2Btoken/x/issues/${n}` }));
       const encoded = await captured(() => runCmd(glitchFetch(benign).fetch, plus.gh, { token: 'fixture+token', confirm: id }));
       expect(encoded.result?.urls).toEqual(['https://github.com/***/x/issues/2']);
+      expect(encoded.output).not.toMatch(/fixture(\+|%2B)token/);
       return { output: output + encoded.output, calls };
+    },
+    // a failing create after one created URL: the error lists that URL and echoes stderr, both redacted.
+    async () => {
+      const id = idOf((await captured(() => runCmd(glitchFetch(two).fetch, okGh().gh))).output);
+      const { gh, calls } = makeGh((argv, n) => argv[0] === 'api' ? { stdout: apiPages([]) }
+        : n === 2 ? { stdout: 'https://github.com/fixture%2Btoken/x/issues/2' } : { code: 1, stderr: 'denied for fixture+token' });
+      const { output, error } = await captured(() => runCmd(glitchFetch(two).fetch, gh, { token: 'fixture+token', confirm: id }));
+      expect(error?.message).toBe('gh issue create failed (exit 1): denied for ***; created so far: https://github.com/***/x/issues/2');
+      return { output, error, calls };
     },
   ];
   for (const scenario of tokenCases) {
@@ -424,7 +434,7 @@ it('make target and docs', () => {
       encoding: 'utf8',
       env: { PATH: process.env.PATH ?? '' }, // a clean env: no inherited ORG/CONFIRM/MAKEFLAGS
     });
-  const base = /node scripts\/findings\/glitchtip\.ts --org acme --project web --repo owner\/repo/;
+  const base = /node --import \.\/scripts\/load-env\.ts scripts\/findings\/glitchtip\.ts --org acme --project web --repo owner\/repo(\s|$)/;
   const cases: Array<{ name: string; extra: string[]; confirm: boolean }> = [
     { name: 'preview', extra: [], confirm: false },
     { name: 'confirm', extra: ['CONFIRM=abc123def456'], confirm: true },
@@ -439,7 +449,8 @@ it('make target and docs', () => {
   const docs = readFileSync(resolve(root, 'docs/quality-lab.md'), 'utf8');
   for (const needle of [
     'glitchtip-issues', 'ORG=<org>', 'PROJECT=<project>', 'REPO=<owner/name>', 'CONFIRM=<batch id>', // target and variables
-    'GLITCHTIP_TOKEN', 'event:read', 'source:glitchtip', 'kind:bug', '`gh`', // the prerequisites
+    'token with `event:read` on the project, in `GLITCHTIP_TOKEN`', 'An authenticated `gh`', // the prerequisites
+    'The labels `source:glitchtip` and `kind:bug` in `REPO`',
     'not part of this repository', 'no two filing runs at once', // a separate GlitchTip; one run at a time
   ]) {
     expect(docs, needle).toContain(needle);
