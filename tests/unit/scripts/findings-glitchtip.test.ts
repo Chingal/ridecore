@@ -393,7 +393,7 @@ it('previews by default and files only the confirmed batch', async () => {
     async () => {
       const id = idOf((await captured(() => runCmd(glitchFetch(two).fetch, okGh().gh))).output);
       const { gh, calls } = makeGh((argv, n) => argv[0] === 'api' ? { stdout: apiPages([]) }
-        : n === 2 ? { stdout: 'https://github.com/fixture%2Btoken/x/issues/2' } : { code: 1, stderr: 'denied for fixture+token' });
+        : n === 2 ? { stdout: 'https://github.com/fixture%2btoken/x/issues/2' } : { code: 1, stderr: 'denied for fixture+token' });
       const { output, error } = await captured(() => runCmd(glitchFetch(two).fetch, gh, { token: 'fixture+token', confirm: id }));
       expect(error?.message).toBe('gh issue create failed (exit 1): denied for ***; created so far: https://github.com/***/x/issues/2');
       return { output, error, calls, token: 'fixture+token' };
@@ -435,7 +435,7 @@ it('make target and docs', () => {
       encoding: 'utf8',
       env: { PATH: process.env.PATH ?? '' }, // a clean env: no inherited ORG/CONFIRM/MAKEFLAGS
     });
-  const base = /node --import \.\/scripts\/load-env\.ts scripts\/findings\/glitchtip\.ts --org acme --project web --repo owner\/repo(\s|$)/;
+  const base = /node --import \.\/scripts\/load-env\.ts scripts\/findings\/glitchtip\.ts --org 'acme' --project 'web' --repo 'owner\/repo'(\s|$)/;
   const cases: Array<{ name: string; extra: string[]; confirm: boolean }> = [
     { name: 'preview', extra: [], confirm: false },
     { name: 'confirm', extra: ['CONFIRM=abc123def456'], confirm: true },
@@ -443,7 +443,7 @@ it('make target and docs', () => {
   for (const c of cases) {
     const out = makeOut(c.extra);
     expect(out, c.name).toMatch(base);
-    if (c.confirm) expect(out, c.name).toContain('--confirm abc123def456');
+    if (c.confirm) expect(out, c.name).toContain("--confirm 'abc123def456'");
     else expect(out, c.name).not.toContain('--confirm');
   }
 

@@ -182,7 +182,8 @@ export async function runGlitchtip(
   { fetch, env, gh }: RunDeps,
 ): Promise<{ plan: Plan; urls: string[] }> {
   const token = env.GLITCHTIP_TOKEN?.trim() ?? '';
-  const forms = token ? [token, encodeURIComponent(token)] : [];
+  const enc = encodeURIComponent(token); // and with lowercase escapes, which a URL may also carry
+  const forms = token ? [...new Set([token, enc, enc.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())])] : [];
   const mask = (s: string) => forms.reduce((out, t) => out.split(t).join('***'), s);
   const carries = (s: string) => forms.some((t) => s.includes(t));
 
@@ -200,8 +201,8 @@ export async function runGlitchtip(
     throw new Error('refusing to run: a finding contains the GlitchTip token');
   }
 
-  // The filer redacts its secrets raw and JSON-escaped; the URL-encoded form is added for issue URLs.
-  const secrets = { GLITCHTIP_TOKEN: token, GLITCHTIP_TOKEN_URL: encodeURIComponent(token) };
+  // The filer redacts its secrets raw and JSON-escaped; the URL-encoded forms are added for issue URLs.
+  const secrets = Object.fromEntries(forms.map((form, i) => [`GLITCHTIP_TOKEN_${i}`, form]));
   const plan = planBatch(findings, await listFiled(repo, 'glitchtip', { gh, secrets }));
   if (confirm === undefined) {
     const command = `node --import ./scripts/load-env.ts scripts/findings/glitchtip.ts --org ${org} --project ${project} --repo ${repo}`;
