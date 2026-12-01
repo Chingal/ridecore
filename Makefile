@@ -1,4 +1,4 @@
-.PHONY: up down deploy deploy-stateful deploy-api build package seed dev e2e e2e-local test lint dlq-demo outbox-demo outbox-demo-restore redrive demo-map mcp-token coverage demo load load-teardown faults
+.PHONY: up down deploy deploy-stateful deploy-api build package seed dev e2e e2e-local test lint dlq-demo outbox-demo outbox-demo-restore redrive demo-map mcp-token coverage demo load load-teardown faults glitchtip-issues
 
 # Floci (local AWS) endpoint and dummy credentials, pinned on every CDK/osls call so a deploy from
 # this Makefile can only ever reach Floci, whatever AWS settings the shell exports.
@@ -161,3 +161,9 @@ load-teardown:
 # DynamoDB fault scenarios through Toxiproxy (docs/fault-testing.md): SCENARIO=slow-dynamodb|dynamodb-down.
 faults:
 	node --import ./scripts/load-env.ts scripts/faults/run.ts $(SCENARIO)
+
+# File GlitchTip findings as GitHub issues (docs/quality-lab.md). Previews the reviewed batch by default;
+# CONFIRM=<batch id> files that batch. Needs GLITCHTIP_TOKEN and an authenticated gh.
+#   make glitchtip-issues ORG=<org> PROJECT=<project> REPO=<owner/name> [CONFIRM=<batch id>]
+glitchtip-issues:
+	@node --import ./scripts/load-env.ts scripts/findings/glitchtip.ts --org '$(ORG)' --project '$(PROJECT)' --repo '$(REPO)'$(if $(CONFIRM), --confirm '$(CONFIRM)')
