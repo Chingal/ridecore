@@ -44,6 +44,7 @@ it('toxiproxy client sends the expected requests', async () => {
   await expect(client.ensureProxy('dynamodb', '0.0.0.0:4568', 'floci:4566')).resolves.toBeUndefined();
   await expect(client.addToxic('dynamodb', { name: 'latency', type: 'latency', attributes: { latency: 1000 } })).resolves.toBeUndefined();
   await expect(client.removeToxics('dynamodb')).resolves.toBeUndefined();
+  await expect(client.removeToxic('dynamodb', 'slow#1')).resolves.toBeUndefined();
   await expect(client.reset()).resolves.toBeUndefined();
 
   // Redirects are never followed; they come back as answers (checked in the next test).
@@ -57,6 +58,7 @@ it('toxiproxy client sends the expected requests', async () => {
     // Two toxics listed, two removed; names are URL-encoded in paths, so a '#' is not cut off as a fragment.
     ['DELETE', `${base}/proxies/dynamodb/toxics/latency`],
     ['DELETE', `${base}/proxies/dynamodb/toxics/down%232`],
+    ['DELETE', `${base}/proxies/dynamodb/toxics/slow%231`], // one toxic by name, no listing first
     ['POST', `${base}/reset`],
   ]);
 
@@ -136,6 +138,7 @@ it('toxiproxy client handles conflicts and errors', async () => {
   await expect(createToxiproxy({ fetch: deleteToxicFails.fn }).removeToxics('dynamodb')).rejects.toThrow(/DELETE \/proxies\/dynamodb\/toxics\/latency -> 500/);
 
   const resetFails = fakeFetch(() => fakeResponse(500));
+  await expect(createToxiproxy({ fetch: resetFails.fn }).removeToxic('dynamodb', 'slow-dynamodb')).rejects.toThrow(/DELETE \/proxies\/dynamodb\/toxics\/slow-dynamodb -> 500/);
   await expect(createToxiproxy({ fetch: resetFails.fn }).reset()).rejects.toThrow(/POST \/reset -> 500/);
 
   // A redirect is not followed: it is a failed answer reported with its status.
