@@ -138,6 +138,7 @@ it('toxiproxy client handles conflicts and errors', async () => {
   await expect(createToxiproxy({ fetch: deleteToxicFails.fn }).removeToxics('dynamodb')).rejects.toThrow(/DELETE \/proxies\/dynamodb\/toxics\/latency -> 500/);
 
   const resetFails = fakeFetch(() => fakeResponse(500));
+  await expect(createToxiproxy({ fetch: resetFails.fn }).removeToxic('dynamodb', 'slow-dynamodb')).rejects.toThrow(/DELETE \/proxies\/dynamodb\/toxics\/slow-dynamodb -> 500/);
   await expect(createToxiproxy({ fetch: resetFails.fn }).reset()).rejects.toThrow(/POST \/reset -> 500/);
 
   // A redirect is not followed: it is a failed answer reported with its status.
