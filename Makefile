@@ -1,4 +1,4 @@
-.PHONY: up down deploy deploy-stateful deploy-api build package seed dev e2e e2e-local test lint dlq-demo outbox-demo outbox-demo-restore redrive demo-map mcp-token coverage demo load load-teardown faults glitchtip-issues
+.PHONY: up down deploy deploy-stateful deploy-api build package seed dev e2e e2e-local test lint dlq-demo outbox-demo outbox-demo-restore redrive demo-map mcp-token coverage demo load load-teardown faults glitchtip-issues sonar-issues
 
 # Floci (local AWS) endpoint and dummy credentials, pinned on every CDK/osls call so a deploy from
 # this Makefile can only ever reach Floci, whatever AWS settings the shell exports.
@@ -167,3 +167,8 @@ faults:
 #   make glitchtip-issues ORG=<org> PROJECT=<project> REPO=<owner/name> [CONFIRM=<batch id>]
 glitchtip-issues:
 	@node --import ./scripts/load-env.ts scripts/findings/glitchtip.ts --org '$(ORG)' --project '$(PROJECT)' --repo '$(REPO)'$(if $(CONFIRM), --confirm '$(CONFIRM)')
+
+# File SonarQube findings as GitHub issues (docs/quality-lab.md). Previews the reviewed batch by default;
+#   make sonar-issues PROJECT=<key> REPO=<owner/name> [CONFIRM=<batch id>]
+sonar-issues:
+	@node --import ./scripts/load-env.ts scripts/findings/sonarqube.ts --project '$(PROJECT)' --repo '$(REPO)'$(if $(CONFIRM), --confirm '$(CONFIRM)')

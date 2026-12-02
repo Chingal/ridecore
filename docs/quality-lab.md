@@ -32,3 +32,26 @@ reader errors and issue URLs, and the run stops before planning, with no `gh` ca
 - An authenticated `gh` that can create issues in `REPO`.
 - The labels `source:glitchtip` and `kind:bug` in `REPO`.
 - One run at a time: no two filing runs at once.
+
+## SonarQube
+
+```
+make sonar-issues PROJECT=<key> REPO=<owner/name>
+make sonar-issues PROJECT=<key> REPO=<owner/name> CONFIRM=<batch id>
+```
+
+`PROJECT` is the SonarQube project key; `REPO` is the GitHub repository. Without `CONFIRM` the command reads
+every unresolved issue of the project, groups them into one finding per rule (sorted by rule) and prints the
+preview with the labels `source:sonarqube` and `kind:debt`, filing nothing. `CONFIRM=<batch id>` and a stale
+id work as for GlitchTip above, and the token is kept out of every output the same way: the run stops before
+planning, with no `gh` call, if a finding or the `PROJECT` or `REPO` value contains it.
+
+### What must already exist
+
+- A running SonarQube at `SONAR_URL` (default `http://127.0.0.1:9000`) with the project already analysed;
+  it is not part of this repository's compose file.
+- A token with permission to read the project's issues, in `SONAR_TOKEN`.
+- An authenticated `gh` that can create issues in `REPO`.
+- The labels `source:sonarqube` and `kind:debt` in `REPO`.
+- One SonarQube project per GitHub repository, so a finding's fingerprint is unique in `REPO`.
+- One run at a time: no two filing runs at once.
