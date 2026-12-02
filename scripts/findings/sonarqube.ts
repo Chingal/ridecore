@@ -42,7 +42,7 @@ function redact(text: string, token: string): string {
 
 /** Rejects, with the token hidden and no `cause`, on any failed, malformed or inconsistent page. */
 export function readSonarqube({ project }: { project: string }, { fetch, env }: SonarDeps): Promise<Finding[]> {
-  const token = env.SONAR_TOKEN ?? '';
+  const token = env.SONAR_TOKEN?.trim() ?? '';
   return collect(project, token, fetch, env.SONAR_URL ?? 'http://127.0.0.1:9000')
     .then((collected) => group(collected, project, token))
     .catch((e: unknown) => {
@@ -178,7 +178,7 @@ export async function runSonarqube(
   { project, repo, confirm }: { project: string; repo: string; confirm?: string },
   { fetch, env, gh }: RunDeps,
 ): Promise<{ plan: Plan; urls: string[] }> {
-  const token = env.SONAR_TOKEN ?? '';
+  const token = env.SONAR_TOKEN?.trim() ?? '';
   const enc = encodeURIComponent(token); // and with lowercase escapes, which a URL may also carry
   const forms = token ? [...new Set([token, enc, enc.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())])] : [];
   const mask = (s: string) => forms.reduce((out, t) => out.split(t).join('***'), s);

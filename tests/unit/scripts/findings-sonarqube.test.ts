@@ -225,8 +225,7 @@ it('builds the finding for each rule', async () => {
   expect(over.body).toContain('- …and 2 more locations');
 });
 
-// The command: the real planner and filer of github.ts, with one fake `gh` that records every call, and
-// the shared fetch stub feeding the real readSonarqube. Nothing touches SonarQube, GitHub or the network.
+// The command: real reader, planner and filer; a fetch stub and a recording fake `gh`. No network.
 
 const REPO = 'owner/repo';
 const ghUrl = (n: number) => `https://github.com/owner/repo/issues/${n}`;
@@ -274,8 +273,7 @@ const ruleOf = (title: string) => title.split(' ')[3];
 
 // Criterion 1
 it('previews by default and files only the confirmed batch', async () => {
-  // 12 rules served out of order; the reader sorts them. One is already filed (a closed issue), so 11
-  // remain: the preview keeps 10 in rule order, shows one overflow, and files nothing (only the listing).
+  // 12 rules out of order, one filed as a closed issue: the preview keeps 10 in rule order, 1 overflows.
   const twelve = Array.from({ length: 12 }, (_, i) => `r${String(i).padStart(2, '0')}`);
   const shuffled = [...twelve].reverse();
   {
@@ -301,8 +299,7 @@ it('previews by default and files only the confirmed batch', async () => {
     `to file: node --import ./scripts/load-env.ts scripts/findings/sonarqube.ts --project ${PROJECT} --repo ${REPO} --confirm ${goodId}`,
   );
 
-  // The confirmed id files exactly the ten previewed groups (r01..r10, in rule order), each with both
-  // labels; the overflow (r11) and the filed duplicate (r00) are not created.
+  // The confirmed id files exactly r01..r10 in rule order, with both labels; not r11 nor the filed r00.
   {
     const { gh, calls } = okGh(filed12);
     const { output, result } = await captured(() => runCmd(rulesFetch(shuffled).fetch, gh, { confirm: goodId }));
@@ -326,8 +323,7 @@ it('previews by default and files only the confirmed batch', async () => {
     expect(createCalls(calls)).toHaveLength(0);
   }
 
-  // An id made stale by a new rule ('aaa') that sorts before the kept ten (the kept set changes, dropping
-  // r10) files nothing: re-running with the preview's id is refused.
+  // An id made stale by a new rule 'aaa' that sorts first (so r10 drops out of the kept ten) files nothing.
   {
     const { gh, calls } = okGh(filed12);
     const { error } = await captured(() => runCmd(rulesFetch(['aaa', ...shuffled]).fetch, gh, { confirm: goodId }));
@@ -403,6 +399,13 @@ it('previews by default and files only the confirmed batch', async () => {
       expect(error?.message, key).toMatch(/--project or --repo/);
       return { output, error, noGh: true, calls };
     }),
+    // a whitespace-padded SONAR_TOKEN: the reader redacts the trimmed token and the filer hides it in gh errors.
+    async () => {
+      const { gh, calls } = makeGh((argv) => (argv[0] === 'api' ? { code: 1, stderr: `gh denied for ${TOKEN}` } : {}));
+      const { output, error } = await captured(() => runCmd(rulesFetch(['r'], PROJECT, { message: `key=${TOKEN}` }).fetch, gh, { token: ` ${TOKEN}\n` }));
+      expect(error?.message).toMatch(/gh .*denied for \*\*\*/);
+      return { output, error, calls };
+    },
     // a successful preview whose raw reader input carries the token in a field the finding never copies.
     async () => {
       const { gh, calls } = okGh();
