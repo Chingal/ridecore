@@ -377,6 +377,14 @@ it('previews by default and files only the confirmed batch', async () => {
       expect(error?.message).toMatch(/a finding contains/);
       return { output, error, noGh: true, calls, token: spaced };
     },
+    // a rule carrying the URL-encoded token, which the reader does not redact: only the title shows it.
+    async () => {
+      const { gh, calls } = okGh();
+      const fetch = rulesFetch(['r-fixture%2Btoken'], PROJECT, { component: `${PROJECT}:src/a.ts` }).fetch;
+      const { output, error } = await captured(() => runCmd(fetch, gh, { token: 'fixture+token' }));
+      expect(error?.message).toMatch(/a finding contains/);
+      return { output, error, noGh: true, calls, token: 'fixture+token' };
+    },
     // a token equal to the finding fingerprint: it never appears in the title or body, but the filer would
     // print and post it in the marker, so the run stops before planning.
     async () => {
