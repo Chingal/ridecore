@@ -1,5 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { marker, type Finding } from './github.ts';
+import { parseArgs } from 'node:util';
+import { fileBatch, listFiled, marker, planBatch, renderPreview, type Finding, type Gh, type Plan } from './github.ts';
 
 /** SonarQube source for the quality lab (#39): reads one project's unresolved issues and turns each rule
  *  into a public-safe `Finding` for the shared filer. It files nothing; `fetch` is injected. */
@@ -40,7 +42,7 @@ function redact(text: string, token: string): string {
 
 /** Rejects, with the token hidden and no `cause`, on any failed, malformed or inconsistent page. */
 export function readSonarqube({ project }: { project: string }, { fetch, env }: SonarDeps): Promise<Finding[]> {
-  const token = env.SONAR_TOKEN ?? '';
+  const token = env.SONAR_TOKEN?.trim() ?? '';
   return collect(project, token, fetch, env.SONAR_URL ?? 'http://127.0.0.1:9000')
     .then((collected) => group(collected, project, token))
     .catch((e: unknown) => {
@@ -162,4 +164,83 @@ function buildFinding(rule: string, locations: Map<string, string[]>, token: str
     body: assemble(kept),
     fingerprints: [fingerprint],
   };
+}
+
+/** The two labels of every filed issue; the filer checks `source:sonarqube`. */
+const LABELS = ['source:sonarqube', 'kind:debt'];
+
+export interface RunDeps extends SonarDeps {
+  gh: Gh;
+}
+
+/** The command (#48): previews the batch of unfiled findings, or files it when `confirm` is its id. */
+export async function runSonarqube(
+  { project, repo, confirm }: { project: string; repo: string; confirm?: string },
+  { fetch, env, gh }: RunDeps,
+): Promise<{ plan: Plan; urls: string[] }> {
+  const token = env.SONAR_TOKEN?.trim() ?? '';
+  const enc = encodeURIComponent(token); // and with lowercase escapes, which a URL may also carry
+  const forms = token ? [...new Set([token, enc, enc.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())])] : [];
+  const mask = (s: string) => forms.reduce((out, t) => out.split(t).join('***'), s);
+  const carries = (s: string) => forms.some((t) => s.includes(t));
+
+  // The preview prints the repository and the replay command without redacting them.
+  if ([project, repo].some(carries)) {
+    throw new Error('refusing to run: a --project or --repo value contains the SonarQube token');
+  }
+  // A fresh Error without `cause`, which would still carry the raw message.
+  const findings = await readSonarqube({ project }, { fetch, env }).catch((e: unknown) => {
+    throw new Error(mask(e instanceof Error ? e.message : String(e)));
+  });
+  // The preview and the filed marker print the finding text and fingerprints raw.
+  if (findings.some((f) => [f.title, f.body, ...f.fingerprints].some(carries))) {
+    throw new Error('refusing to run: a finding contains the SonarQube token');
+  }
+
+  // The filer redacts its secrets raw and JSON-escaped; the URL-encoded forms are added for issue URLs.
+  const secrets = Object.fromEntries(forms.map((form, i) => [`SONAR_TOKEN_${i}`, form]));
+  const plan = planBatch(findings, await listFiled(repo, 'sonarqube', { gh, secrets }));
+  if (confirm === undefined) {
+    const command = `node --import ./scripts/load-env.ts scripts/findings/sonarqube.ts --project ${project} --repo ${repo}`;
+    renderPreview(plan, { repo, labels: LABELS, command });
+    return { plan, urls: [] };
+  }
+  const urls = (await fileBatch(plan, { repo, labels: LABELS, confirm, gh, secrets })).map(mask);
+  for (const url of urls) console.log(url);
+  return { plan, urls };
+}
+
+/** The command's arguments, or undefined when one is missing, repeated or unknown, or a stray word is left
+ *  (e.g. a Make variable with a space), so no value is silently dropped. */
+export function parseCli(args: string[]): { project: string; repo: string; confirm?: string } | undefined {
+  const opt = { type: 'string', multiple: true } as const;
+  try {
+    const { values: v } = parseArgs({ args, options: { project: opt, repo: opt, confirm: opt }, strict: true });
+    const one = (x?: string[]) => (x?.length === 1 && x[0] ? x[0] : undefined);
+    const [project, repo, confirm] = [one(v.project), one(v.repo), one(v.confirm)];
+    if (!project || !repo || (v.confirm && !confirm)) return undefined;
+    return { project, repo, confirm };
+  } catch {
+    return undefined;
+  }
+}
+
+if (import.meta.main) {
+  const cli = parseCli(process.argv.slice(2));
+  if (!cli) {
+    console.error('Usage: node scripts/findings/sonarqube.ts --project <key> --repo <owner/name> [--confirm <batch id>]');
+    process.exit(1);
+  }
+  // `gh api --paginate --slurp` returns every issue of the repository: more than the 1 MiB default buffer.
+  const gh: Gh = (args, stdin) => {
+    const r = spawnSync('gh', args, { input: stdin, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (r.error) throw r.error;
+    return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? 1 };
+  };
+  try {
+    await runSonarqube(cli, { fetch: (url, init) => globalThis.fetch(url, init), env: process.env, gh });
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
 }
